@@ -7,3 +7,5 @@
 **タスク追加時の挙動**: 一覧上部の入力欄から「追加」ボタン(またはキーボードの確定キー)でタスクを登録すると、`TaskViewModel.addTask(title, onAdded)`がDBへのinsert完了後(ID確定後)のタスクを`onAdded`で返し、`TaskScreen`はそれを`addedTask`に保持してそのタスクの`EditTaskDialog`を直接開きます(確認ダイアログ`TaskDetailDialog`は経由しません)。サブタスク・添付ファイルの追加にタスクIDが必要なため、編集画面を開く前に登録を済ませる方式であり、編集画面でキャンセルしてもタスクはタイトルのみで登録済みのまま残ります。
 
 **期日が翌日以降のタスクの完了確認**: `TaskScreen`は受け取った`onToggleDone`をそのまま子に渡さず、`toggleDoneWithConfirmation`(未完了かつ`isDueAfterToday(task.dueAt)`なら`confirmingCompleteTaskId`〈画面回転で消えないよう`rememberSaveable`、`allTasks`から未完了のものを引き当てる〉にセットして確認の`AlertDialog`を表示し、「完了にする」で初めて`onToggleDone`を呼ぶ)を一覧の`TaskTreeRow`・`TaskDetailDialog`・追加直後の`EditTaskDialog`へ渡します。カレンダー表示・サブタスクのツリー・入れ子の詳細/編集ダイアログもこれらを経由するため、アプリ内のすべてのチェックボックスが対象です(未完了に戻す操作は確認しません)。通知の「完了」ボタン側は`docs/architecture/reminder-notifications.md`参照。
+
+**一覧行の高さ**: より多くの項目を1画面に表示できるよう、`TaskTreeRow`の行には上下の余白を付けず、チェックボックスは`CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 32.dp)`で囲んで最小タップ領域を既定の48dpから32dpに縮めています(行全体のタップ・長押しは従来どおり行の全面で受け付けます)。

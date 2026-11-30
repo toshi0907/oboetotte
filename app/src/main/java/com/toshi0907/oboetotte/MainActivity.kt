@@ -53,6 +53,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DrawerValue
@@ -76,6 +77,7 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
@@ -1337,14 +1339,18 @@ fun TaskTreeRow(
                     onClick = { onViewTask(task) },
                     onLongClick = { onDeleteTask(task) }
                 )
-                .padding(start = (depth * 20).dp, top = 4.dp, bottom = 4.dp),
+                .padding(start = (depth * 20).dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Checkbox(
-                checked = task.isDone,
-                onCheckedChange = { onToggleDone(task) }
-            )
+            // 一覧に多くの項目を表示できるよう、行の上下余白を無くしチェックボックスの最小タップ領域
+            // (既定48dp)も縮めて行間を詰める。
+            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 32.dp) {
+                Checkbox(
+                    checked = task.isDone,
+                    onCheckedChange = { onToggleDone(task) }
+                )
+            }
             Column {
                 Text(
                     text = task.title,
