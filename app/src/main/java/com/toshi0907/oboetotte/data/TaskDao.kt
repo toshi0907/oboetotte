@@ -56,14 +56,23 @@ interface TaskDao {
     suspend fun setChecklist(taskId: Long, checklist: String?)
 
     /**
-     * 期限切れタスクのリスケ用。未完了かつ期限が[expectedDueAt]のままの場合のみ、期限と不定期の日付だけを
-     * 書き換える(完了処理等と並行しても他の列を古い値で上書きしない)。更新した行数を返す。
+     * 期限切れタスクのリスケ用。未完了かつ期限・繰り返しルール・不定期の日付が読み込み時([expectedDueAt]/
+     * [expectedRepeatRule]/[expectedRepeatDates]。NULLも`IS`で比較)のままの場合のみ、期限と不定期の日付だけを
+     * 書き換える(完了処理・編集等と並行しても他の列や新しい値を古い値で上書きしない)。更新した行数を返す。
      */
     @Query(
-        "UPDATE tasks SET dueAt = :newDueAt, repeatDates = :repeatDates " +
-            "WHERE id = :taskId AND isDone = 0 AND dueAt = :expectedDueAt"
+        "UPDATE tasks SET dueAt = :newDueAt, repeatDates = :newRepeatDates " +
+            "WHERE id = :taskId AND isDone = 0 AND dueAt = :expectedDueAt " +
+            "AND repeatRule IS :expectedRepeatRule AND repeatDates IS :expectedRepeatDates"
     )
-    suspend fun reschedule(taskId: Long, expectedDueAt: Long, newDueAt: Long, repeatDates: String?): Int
+    suspend fun reschedule(
+        taskId: Long,
+        expectedDueAt: Long,
+        expectedRepeatRule: String?,
+        expectedRepeatDates: String?,
+        newDueAt: Long,
+        newRepeatDates: String?
+    ): Int
 
     @Query("UPDATE tasks SET listId = NULL WHERE listId = :listId")
     suspend fun clearListId(listId: Long)

@@ -490,8 +490,10 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                 val updatedRows = taskDao.reschedule(
                     taskId = current.id,
                     expectedDueAt = current.dueAt,
+                    expectedRepeatRule = current.repeatRule,
+                    expectedRepeatDates = current.repeatDates,
                     newDueAt = updated.dueAt ?: return@withLock,
-                    repeatDates = updated.repeatDates
+                    newRepeatDates = updated.repeatDates
                 )
                 if (updatedRows == 0) return@withLock
                 ReminderScheduler.schedule(appContext, updated)
