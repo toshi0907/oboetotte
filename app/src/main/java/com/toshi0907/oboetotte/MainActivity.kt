@@ -1564,8 +1564,8 @@ fun TaskDetailDialog(
                     )
                 }
                 Text(text = current.dueAt?.let { formatDueAt(it) } ?: "期限なし")
-                // 期限切れの場合のみ、元の期限の日付を後ろへずらすリスケボタンを表示する(時刻は元のまま)。
-                if (current.isOverdue(nowMillis)) {
+                // 期限切れの場合のみ、元の期限の日付を後ろへずらすリスケボタンを表示する(時刻は元のまま。不定期は対象外)。
+                if (current.isOverdue(nowMillis) && current.canReschedule()) {
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         RescheduleOption.entries.forEach { option ->
                             OutlinedButton(

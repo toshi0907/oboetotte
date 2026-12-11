@@ -4,7 +4,9 @@ import com.toshi0907.oboetotte.data.Task
 import java.time.LocalDateTime
 import java.time.ZoneId
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TaskRescheduleTest {
@@ -45,27 +47,20 @@ class TaskRescheduleTest {
     }
 
     @Test
-    fun customDates_replacesOldDate() {
-        assertEquals(
-            "2026-12-02,2026-12-05",
-            rescheduledRepeatDates("2026-12-01,2026-12-05", due, millis(LocalDateTime.of(2026, 12, 2, 9, 30)), zone)
-        )
-    }
-
-    @Test
-    fun customDates_mergesWithExistingDate() {
-        assertEquals(
-            "2026-12-08",
-            rescheduledRepeatDates("2026-12-01,2026-12-08", due, millis(LocalDateTime.of(2026, 12, 8, 9, 30)), zone)
-        )
-    }
-
-    @Test
-    fun task_customDatesUpdatedOnlyForCustomRule() {
+    fun task_customDates_isNotReschedulable() {
         val custom = Task(title = "a", dueAt = due, repeatRule = RepeatRule.CUSTOM_DATES, repeatDates = "2026-12-01")
-        assertEquals("2026-12-02", custom.rescheduled(RescheduleOption.ONE_DAY, zone)?.repeatDates)
+        assertFalse(custom.canReschedule())
+        assertNull(custom.rescheduled(RescheduleOption.ONE_DAY, zone))
+    }
+
+    @Test
+    fun task_repeating_onlyDueAtChanges() {
         val daily = Task(title = "b", dueAt = due, repeatRule = RepeatRule.DAILY)
-        assertNull(daily.rescheduled(RescheduleOption.ONE_DAY, zone)?.repeatDates)
+        assertTrue(daily.canReschedule())
+        assertEquals(
+            daily.copy(dueAt = millis(LocalDateTime.of(2026, 12, 2, 9, 30))),
+            daily.rescheduled(RescheduleOption.ONE_DAY, zone)
+        )
     }
 
     @Test

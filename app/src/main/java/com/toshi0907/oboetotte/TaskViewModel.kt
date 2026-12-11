@@ -486,14 +486,12 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                 val current = taskDao.getById(task.id) ?: return@withLock
                 if (current.isDone || current.dueAt == null || current.dueAt != task.dueAt) return@withLock
                 val updated = current.rescheduled(option) ?: return@withLock
-                // 読み込み後に完了・編集された場合に古い値で上書きしないよう、条件付きで期限と日付だけを更新する。
+                // 読み込み後に完了・編集された場合に古い値で上書きしないよう、条件付きで期限だけを更新する。
                 val updatedRows = taskDao.reschedule(
                     taskId = current.id,
                     expectedDueAt = current.dueAt,
                     expectedRepeatRule = current.repeatRule,
-                    expectedRepeatDates = current.repeatDates,
-                    newDueAt = updated.dueAt ?: return@withLock,
-                    newRepeatDates = updated.repeatDates
+                    newDueAt = updated.dueAt ?: return@withLock
                 )
                 if (updatedRows == 0) return@withLock
                 ReminderScheduler.schedule(appContext, updated)

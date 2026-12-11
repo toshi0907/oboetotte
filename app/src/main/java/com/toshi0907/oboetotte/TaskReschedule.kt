@@ -36,31 +36,14 @@ fun rescheduledDueAt(dueAt: Long, option: RescheduleOption, zone: ZoneId = ZoneI
 }
 
 /**
- * 不定期([RepeatRule.CUSTOM_DATES])タスクをリスケした際の日付リスト。元の期限の日付を新しい期限の日付に
- * 置き換える(既に含まれていれば統合)。元の期限の日付がリストに無かった場合も新しい期限の日付は追加し、
- * 期限と日付リストが食い違わないようにする。
+ * リスケボタンを出せるタスクか。不定期([RepeatRule.CUSTOM_DATES])は期限の日付が予定日リストに含まれ、
+ * 期限を後ろへずらすと間の予定日が飛ばされて消えてしまうため対象外とする。
  */
-fun rescheduledRepeatDates(
-    repeatDates: String?,
-    oldDueAt: Long,
-    newDueAt: Long,
-    zone: ZoneId = ZoneId.systemDefault()
-): String? {
-    val oldDate = Instant.ofEpochMilli(oldDueAt).atZone(zone).toLocalDate()
-    val newDate = Instant.ofEpochMilli(newDueAt).atZone(zone).toLocalDate()
-    return RepeatRule.formatDates(RepeatRule.parseDates(repeatDates).filter { it != oldDate } + newDate)
-}
+fun Task.canReschedule(): Boolean = dueAt != null && repeatRule != RepeatRule.CUSTOM_DATES
 
-/** [task]を[option]でリスケした結果。期限が無いタスクはnull。 */
+/** [task]を[option]でリスケした結果(期限のみ変更)。リスケ対象外([canReschedule]がfalse)ならnull。 */
 fun Task.rescheduled(option: RescheduleOption, zone: ZoneId = ZoneId.systemDefault()): Task? {
+    if (!canReschedule()) return null
     val oldDueAt = dueAt ?: return null
-    val newDueAt = rescheduledDueAt(oldDueAt, option, zone)
-    return copy(
-        dueAt = newDueAt,
-        repeatDates = if (repeatRule == RepeatRule.CUSTOM_DATES) {
-            rescheduledRepeatDates(repeatDates, oldDueAt, newDueAt, zone)
-        } else {
-            repeatDates
-        }
-    )
+    return copy(dueAt = rescheduledDueAt(oldDueAt, option, zone))
 }
