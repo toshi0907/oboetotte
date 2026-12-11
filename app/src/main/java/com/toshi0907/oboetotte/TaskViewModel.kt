@@ -471,6 +471,38 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // リスケボタンの連打で同じ期限から二重に加算されないよう、読み込み→書き込みを直列化する。
+    private val rescheduleMutex = Mutex()
+
+    /**
+     * 期限切れタスクの期限を[option]の分だけ後ろへずらす(時刻は元の期限のまま。詳細は
+     * docs/architecture/task-reschedule.md)。[task]はボタンを押した時点の表示上のスナップショットで、
+     * DBの最新値と期限が食い違う(既にリスケ済み・編集済み等)場合や完了済みの場合は何もしない。
+     */
+    fun rescheduleTask(task: Task, option: RescheduleOption) {
+        viewModelScope.launch {
+            rescheduleMutex.withLock {
+                val current = taskDao.getById(task.id) ?: return@withLock
+                if (current.isDone || current.dueAt == null || current.dueAt != task.dueAt) return@withLock
+                val updated = current.rescheduled(option) ?: return@withLock
+                taskDao.update(updated)
+                ReminderScheduler.schedule(appContext, updated)
+                val changes = describeTaskChanges(
+                    before = current,
+                    after = updated,
+                    listNames = emptyMap(),
+                    patternNames = emptyMap()
+                )
+                logOperation(
+                    "リスケ(${option.label})",
+                    "${current.logLabel()} ${changes.joinToString("、")}",
+                    current.attachmentGroupId()
+                )
+                refreshTaskWidget(appContext)
+            }
+        }
+    }
+
     // 詳細画面で項目を素早く連続タップした場合に、読み込み→書き込みが交錯して一方のトグルが
     // 失われないよう直列化する。
     private val checklistMutex = Mutex()
