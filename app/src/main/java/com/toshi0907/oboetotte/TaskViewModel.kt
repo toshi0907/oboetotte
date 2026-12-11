@@ -6,6 +6,7 @@ import android.content.SharedPreferences
 import android.net.Uri
 import android.util.Log
 import android.widget.Toast
+import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.toshi0907.oboetotte.attachment.AttachmentStorage
@@ -485,8 +486,18 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                 val current = taskDao.getById(task.id) ?: return@withLock
                 if (current.isDone || current.dueAt == null || current.dueAt != task.dueAt) return@withLock
                 val updated = current.rescheduled(option) ?: return@withLock
-                taskDao.update(updated)
+                // 読み込み後に完了・編集された場合に古い値で上書きしないよう、条件付きで期限と日付だけを更新する。
+                val updatedRows = taskDao.reschedule(
+                    taskId = current.id,
+                    expectedDueAt = current.dueAt,
+                    newDueAt = updated.dueAt ?: return@withLock,
+                    repeatDates = updated.repeatDates
+                )
+                if (updatedRows == 0) return@withLock
                 ReminderScheduler.schedule(appContext, updated)
+                // 期限を過ぎて表示済みの期限日時通知は、リスケ後は古い内容になるため消去する(位置情報の通知は残す)。
+                NotificationManagerCompat.from(appContext)
+                    .cancel(ReminderScheduler.NOTIFICATION_TAG_DUE, current.id.toInt())
                 val changes = describeTaskChanges(
                     before = current,
                     after = updated,

@@ -55,6 +55,16 @@ interface TaskDao {
     @Query("UPDATE tasks SET checklist = :checklist WHERE id = :taskId")
     suspend fun setChecklist(taskId: Long, checklist: String?)
 
+    /**
+     * 期限切れタスクのリスケ用。未完了かつ期限が[expectedDueAt]のままの場合のみ、期限と不定期の日付だけを
+     * 書き換える(完了処理等と並行しても他の列を古い値で上書きしない)。更新した行数を返す。
+     */
+    @Query(
+        "UPDATE tasks SET dueAt = :newDueAt, repeatDates = :repeatDates " +
+            "WHERE id = :taskId AND isDone = 0 AND dueAt = :expectedDueAt"
+    )
+    suspend fun reschedule(taskId: Long, expectedDueAt: Long, newDueAt: Long, repeatDates: String?): Int
+
     @Query("UPDATE tasks SET listId = NULL WHERE listId = :listId")
     suspend fun clearListId(listId: Long)
 
