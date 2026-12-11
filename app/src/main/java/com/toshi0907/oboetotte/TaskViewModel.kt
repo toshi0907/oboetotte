@@ -494,7 +494,10 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                     newDueAt = updated.dueAt ?: return@withLock
                 )
                 if (updatedRows == 0) return@withLock
-                ReminderScheduler.schedule(appContext, updated)
+                // 読み込みから更新までの間に編集(オートスヌーズ設定等、期限以外の変更)が挟まった場合に古い
+                // スナップショットで通知を登録しないよう、更新後の最新値を読み直してから再登録する。
+                val saved = taskDao.getById(current.id) ?: updated
+                ReminderScheduler.schedule(appContext, saved)
                 // 期限を過ぎて表示済みの期限日時通知は、リスケ後は古い内容になるため消去する(位置情報の通知は残す)。
                 NotificationManagerCompat.from(appContext)
                     .cancel(ReminderScheduler.NOTIFICATION_TAG_DUE, current.id.toInt())
