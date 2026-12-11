@@ -63,6 +63,7 @@ GitHub Issueに対応する形で実装を行った場合は、対応内容のPR
 - 永続化層(Room): `docs/architecture/persistence-room.md`
 - TaskViewModel: `docs/architecture/task-viewmodel.md`
 - 繰り返しタスク: `docs/architecture/repeat-tasks.md`
+- 期限切れタスクのリスケ: `docs/architecture/task-reschedule.md`
 - 画面構成(MainActivity): `docs/architecture/screen-structure.md`
 - タスク一覧画面(TaskScreen): `docs/architecture/task-list-screen.md`
 - カレンダー表示: `docs/architecture/calendar-view.md`

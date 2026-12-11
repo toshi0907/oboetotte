@@ -31,6 +31,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -65,6 +66,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
@@ -422,6 +424,7 @@ class MainActivity : ComponentActivity() {
                             onAddTask = taskViewModel::addTask,
                             onToggleDone = taskViewModel::toggleDone,
                             onUpdateTask = taskViewModel::updateTask,
+                            onRescheduleTask = taskViewModel::rescheduleTask,
                             onDeleteTask = taskViewModel::deleteTask,
                             onAddSubtask = taskViewModel::addSubtask,
                             onToggleChecklistItem = taskViewModel::toggleChecklistItem,
@@ -758,6 +761,7 @@ fun TaskScreen(
     onDeleteTask: (Task) -> Unit,
     onAddSubtask: (Task, String) -> Unit,
     onToggleChecklistItem: (Task, Int, String) -> Unit = { _, _, _ -> },
+    onRescheduleTask: (Task, RescheduleOption) -> Unit = { _, _ -> },
     savedLocations: List<SavedLocation> = emptyList(),
     vibrationPatterns: List<VibrationPattern> = emptyList(),
     allAttachments: List<TaskAttachment> = emptyList(),
@@ -1027,6 +1031,7 @@ fun TaskScreen(
                 onUpdateTask = onUpdateTask,
                 onAddSubtask = onAddSubtask,
                 onToggleChecklistItem = onToggleChecklistItem,
+                onRescheduleTask = onRescheduleTask,
                 onAddAttachment = onAddAttachment,
                 onDeleteAttachment = onDeleteAttachment,
                 onDismiss = { viewingTask = null }
@@ -1487,12 +1492,20 @@ fun TaskDetailDialog(
     onUpdateTask: (Task, TaskEdits) -> Unit,
     onAddSubtask: (Task, String) -> Unit,
     onToggleChecklistItem: (Task, Int, String) -> Unit = { _, _, _ -> },
+    onRescheduleTask: (Task, RescheduleOption) -> Unit = { _, _ -> },
     onAddAttachment: (Task, Uri) -> Unit = { _, _ -> },
     onDeleteAttachment: (TaskAttachment) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val current = allTasks.find { it.id == task.id } ?: task
+    // リスケボタンの表示判定([Task.isOverdue])の基準時刻。開いたまま期限を過ぎた場合にも表示されるよう1分おきに更新する。
+    val nowMillis by produceState(initialValue = System.currentTimeMillis()) {
+        while (true) {
+            delay(60_000L)
+            value = System.currentTimeMillis()
+        }
+    }
     var editing by remember(task.id) { mutableStateOf(false) }
     var nestedViewTask by remember { mutableStateOf<Task?>(null) }
     // 操作ログは初期状態では折りたたみ、見出しのタップで展開する。
@@ -1551,6 +1564,20 @@ fun TaskDetailDialog(
                     )
                 }
                 Text(text = current.dueAt?.let { formatDueAt(it) } ?: "期限なし")
+                // 期限切れの場合のみ、元の期限の日付を後ろへずらすリスケボタンを表示する(時刻は元のまま。不定期は対象外)。
+                if (current.isOverdue(nowMillis) && current.canReschedule()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        RescheduleOption.entries.forEach { option ->
+                            OutlinedButton(
+                                onClick = { onRescheduleTask(current, option) },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(text = option.label, maxLines = 1)
+                            }
+                        }
+                    }
+                }
                 repeatRuleLabel(current)?.let { Text(text = "繰り返し: $it") }
                 if (current.notifyOnlyMode) {
                     Text(text = "通知のみタスク(通知表示で自動完了・スヌーズ不可)")
@@ -1698,6 +1725,7 @@ fun TaskDetailDialog(
             onUpdateTask = onUpdateTask,
             onAddSubtask = onAddSubtask,
             onToggleChecklistItem = onToggleChecklistItem,
+            onRescheduleTask = onRescheduleTask,
             onAddAttachment = onAddAttachment,
             onDeleteAttachment = onDeleteAttachment,
             onDismiss = { nestedViewTask = null }
