@@ -63,7 +63,8 @@ interface TaskDao {
      */
     @Query(
         "UPDATE tasks SET dueAt = :newDueAt, " +
-            "postponeCount = postponeCount + CASE WHEN :newDueAt > :expectedDueAt THEN 1 ELSE 0 END " +
+            "postponeCount = postponeCount + " +
+            "CASE WHEN :newDueAt > :expectedDueAt AND postponeCount < 2147483647 THEN 1 ELSE 0 END " +
             "WHERE id = :taskId AND isDone = 0 AND dueAt = :expectedDueAt " +
             "AND repeatRule IS :expectedRepeatRule AND repeatRule IS NOT 'CUSTOM_DATES'"
     )

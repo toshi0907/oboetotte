@@ -3,6 +3,8 @@ package com.toshi0907.oboetotte
 import android.content.Context
 import android.content.SharedPreferences
 import com.toshi0907.oboetotte.data.Task
+import java.time.Instant
+import java.time.ZoneId
 
 /**
  * 先送り回数(Issue #159)の強調表示の閾値をSharedPreferencesで永続化する。先送り回数がこの値以上のタスクは
@@ -35,11 +37,30 @@ object PostponeCountSettings {
  */
 fun Task.postponeCountAfterDueChange(newDueAt: Long?): Int {
     val oldDueAt = dueAt
-    return if (!isDone && oldDueAt != null && newDueAt != null && newDueAt > oldDueAt) {
+    // バックアップから取り込んだ極端な値でも桁あふれしないよう、Intの上限で止める。
+    return if (!isDone && oldDueAt != null && newDueAt != null && newDueAt > oldDueAt &&
+        postponeCount < Int.MAX_VALUE
+    ) {
         postponeCount + 1
     } else {
         postponeCount
     }
+}
+
+/**
+ * 編集の保存時に先送り回数を数えるか(Issue #159)。不定期([RepeatRule.CUSTOM_DATES])では、日付の追加・削除に伴い
+ * 期限が予定日の先頭へ付け替えられるため、期限の日付が変わらず時刻だけを後ろへずらした場合のみ数える。
+ */
+fun isPostponeCountedForEdit(
+    oldDueAt: Long?,
+    newDueAt: Long?,
+    repeatRule: String?,
+    zone: ZoneId = ZoneId.systemDefault()
+): Boolean {
+    if (repeatRule != RepeatRule.CUSTOM_DATES) return true
+    if (oldDueAt == null || newDueAt == null) return false
+    return Instant.ofEpochMilli(oldDueAt).atZone(zone).toLocalDate() ==
+        Instant.ofEpochMilli(newDueAt).atZone(zone).toLocalDate()
 }
 
 /** 先送り回数の表示「↷N」。0回、または期限が無い(後から期限を外した)場合は表示しないためnull。 */

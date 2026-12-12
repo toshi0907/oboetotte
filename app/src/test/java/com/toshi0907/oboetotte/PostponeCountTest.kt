@@ -5,6 +5,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import java.time.LocalDateTime
+import java.time.ZoneId
 import org.junit.Test
 
 class PostponeCountTest {
@@ -45,5 +47,23 @@ class PostponeCountTest {
         assertTrue(task.isPostponeHighlighted(2))
         assertTrue(task.isPostponeHighlighted(1))
         assertFalse(task.copy(postponeCount = 0).isPostponeHighlighted(1))
+    }
+
+    @Test
+    fun maxValue_doesNotOverflow() {
+        assertEquals(Int.MAX_VALUE, task.copy(postponeCount = Int.MAX_VALUE).postponeCountAfterDueChange(2_000L))
+    }
+
+    @Test
+    fun customDates_countsOnlySameDayLaterTime() {
+        val zone = ZoneId.of("Asia/Tokyo")
+        fun millis(dt: LocalDateTime) = dt.atZone(zone).toInstant().toEpochMilli()
+        val nine = millis(LocalDateTime.of(2026, 12, 12, 9, 0))
+        val ten = millis(LocalDateTime.of(2026, 12, 12, 10, 0))
+        val nextDate = millis(LocalDateTime.of(2026, 12, 20, 9, 0))
+        assertTrue(isPostponeCountedForEdit(nine, ten, RepeatRule.CUSTOM_DATES, zone))
+        assertFalse(isPostponeCountedForEdit(nine, nextDate, RepeatRule.CUSTOM_DATES, zone))
+        assertTrue(isPostponeCountedForEdit(nine, nextDate, RepeatRule.DAILY, zone))
+        assertTrue(isPostponeCountedForEdit(nine, nextDate, null, zone))
     }
 }

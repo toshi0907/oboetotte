@@ -1736,7 +1736,11 @@ fun TaskDetailDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(text = current.dueAt?.let { formatDueAt(it) } ?: "期限なし")
+                    Text(
+                        text = current.dueAt?.let { formatDueAt(it) } ?: "期限なし",
+                        // 大きな文字サイズでも「↷N」の幅を残す。
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
                     // 先送り回数「↷N」(0回は非表示。docs/architecture/postpone-count.md)。
                     PostponeCountText(current, style = MaterialTheme.typography.bodyMedium)
                 }

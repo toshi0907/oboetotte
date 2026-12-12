@@ -635,8 +635,10 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                     // 未完了のタスクの期限を後ろへずらした場合は先送り回数を増やす。祝日・一時停止期間の自動補正
                     // (withSkipApplied)による移動は数えないよう、ユーザーが入力した期限で判定する。期限の欄を
                     // 変更していない(ダイアログを開いた時点のまま)保存や、不定期の日付の追加・削除に伴う期限の
-                    // 付け替え(予定日の先頭へ揃える)は先送りとみなさない。
-                    postponeCount = if (edits.dueAt != task.dueAt && edits.repeatRule != RepeatRule.CUSTOM_DATES) {
+                    // 付け替え(予定日の先頭へ揃える)は先送りとみなさない(不定期は同じ日の時刻の後ろ倒しのみ数える)。
+                    postponeCount = if (edits.dueAt != task.dueAt &&
+                        isPostponeCountedForEdit(base.dueAt, edits.dueAt, edits.repeatRule)
+                    ) {
                         base.postponeCountAfterDueChange(edits.dueAt)
                     } else {
                         base.postponeCount
