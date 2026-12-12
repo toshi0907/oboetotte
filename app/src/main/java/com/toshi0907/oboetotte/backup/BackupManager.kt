@@ -182,12 +182,21 @@ object BackupManager {
             )
         }
 
+        // インポート側の上限(MAX_JSON_BYTES)を超えるバックアップは復元できないため、書き出す前に
+        // 失敗させる(クラウド自動バックアップでも失敗扱いになり、古いバックアップの削除も行われない)。
+        val jsonBytes = json.toString(2).toByteArray(Charsets.UTF_8)
+        if (jsonBytes.size > MAX_JSON_BYTES) {
+            throw SizeLimitExceededException(
+                "バックアップのデータ部分のサイズが上限(${formatLimitBytes(MAX_JSON_BYTES)})を超えています"
+            )
+        }
+
         val output = context.contentResolver.openOutputStream(uri)
             ?: throw IOException("出力先を開けませんでした")
         output.use { out ->
             ZipOutputStream(out).use { zip ->
                 zip.putNextEntry(ZipEntry(ENTRY_JSON))
-                zip.write(json.toString(2).toByteArray(Charsets.UTF_8))
+                zip.write(jsonBytes)
                 zip.closeEntry()
 
                 attachments.forEach { attachment ->
@@ -426,6 +435,9 @@ object BackupManager {
             (0 until array.length()).mapNotNull { i ->
                 try {
                     val obj = array.getJSONObject(i)
+                    // 元のIDは並び順の決定(同時刻のログの前後関係)にのみ使い、DBへは引き継がない
+                    // (自動採番させる)。不正に大きなIDを取り込むとAUTOINCREMENTの採番が尽き、
+                    // 以降の操作ログが記録できなくなるため。
                     OperationLog(
                         id = obj.getLong("id"),
                         timestamp = obj.getLong("timestamp"),
@@ -440,6 +452,9 @@ object BackupManager {
                     null
                 }
             }
+                // 古い順に自動採番させ、表示順(timestamp DESC, id DESC)を元のとおりに保つ。
+                .sortedWith(compareBy({ it.timestamp }, { it.id }))
+                .map { it.copy(id = 0) }
         }
 
         // 添付ファイルのメタデータ(JSON)と実体(ZIPエントリ)が1対1で対応していることを検証する。
