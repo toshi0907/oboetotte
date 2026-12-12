@@ -13,6 +13,7 @@ import com.toshi0907.oboetotte.attachment.copyToWithLimit
 import com.toshi0907.oboetotte.attachment.formatLimitBytes
 import com.toshi0907.oboetotte.attachment.readBytesWithLimit
 import com.toshi0907.oboetotte.data.AppDatabase
+import com.toshi0907.oboetotte.data.OperationLog
 import com.toshi0907.oboetotte.data.SavedLocation
 import com.toshi0907.oboetotte.data.Task
 import com.toshi0907.oboetotte.data.TaskAttachment
@@ -69,6 +70,7 @@ object BackupManager {
         val savedLocations = db.savedLocationDao().getAll().first()
         val attachments = db.taskAttachmentDao().getAll().first()
         val vibrationPatterns = db.vibrationPatternDao().getAll().first()
+        val operationLogs = db.operationLogDao().getAll().first()
 
         val json = JSONObject().apply {
             put("version", FORMAT_VERSION)
@@ -157,6 +159,21 @@ object BackupManager {
                             put("mimeType", attachment.mimeType ?: JSONObject.NULL)
                             put("sizeBytes", attachment.sizeBytes)
                             put("createdAt", attachment.createdAt)
+                        }
+                    }
+                )
+            )
+            put(
+                "operationLogs",
+                JSONArray(
+                    operationLogs.map { log ->
+                        JSONObject().apply {
+                            put("id", log.id)
+                            put("timestamp", log.timestamp)
+                            put("source", log.source)
+                            put("action", log.action)
+                            put("detail", log.detail)
+                            put("taskGroupId", log.taskGroupId ?: JSONObject.NULL)
                         }
                     }
                 )
@@ -395,6 +412,23 @@ object BackupManager {
             }
         }
 
+        // 旧形式のバックアップにはoperationLogsキーが無い。その場合はnullとし、端末の既存ログを残す
+        // (タスクとの紐づけのみ解除する)。キーがあれば既存ログをこの内容で全件置き換える。
+        val operationLogsJson = json.optJSONArray("operationLogs")
+        val operationLogs = operationLogsJson?.let { array ->
+            (0 until array.length()).map { i ->
+                val obj = array.getJSONObject(i)
+                OperationLog(
+                    id = obj.getLong("id"),
+                    timestamp = obj.getLong("timestamp"),
+                    source = obj.getString("source"),
+                    action = obj.getString("action"),
+                    detail = obj.getString("detail"),
+                    taskGroupId = if (obj.isNull("taskGroupId")) null else obj.getLong("taskGroupId")
+                )
+            }
+        }
+
         // 添付ファイルのメタデータ(JSON)と実体(ZIPエントリ)が1対1で対応していることを検証する。
         // 一方にしか無い場合、実体の無い添付やインポートされない孤立ファイルが生まれてしまう。
         val declaredNames = attachments.map { it.storedFileName }
@@ -445,9 +479,19 @@ object BackupManager {
                 db.savedLocationDao().insertAll(savedLocations)
                 db.taskAttachmentDao().insertAll(attachments)
                 db.vibrationPatternDao().insertAll(vibrationPatterns)
-                // 取り込んだタスクは元のIDのまま復元されるため、既存の操作ログのタスクとの紐づけが
-                // 無関係なタスクを指してしまわないよう解除する(ログ自体は設定画面で引き続き見られる)。
-                db.operationLogDao().clearTaskGroupIds()
+                if (operationLogs != null) {
+                    // バックアップに操作ログが含まれていれば全件置き換える。ログのtaskGroupIdは
+                    // 同じバックアップ内のタスクのIDを指しており、タスクも元のIDのまま復元されるため
+                    // 紐づけをそのまま維持できる。保存期間を過ぎたログは、インポート後の操作ログ記録
+                    // (insertAndPurge)で自動的に削除される。
+                    db.operationLogDao().deleteAll()
+                    db.operationLogDao().insertAll(operationLogs)
+                } else {
+                    // 操作ログを含まない旧形式のバックアップでは既存ログを残す。取り込んだタスクは
+                    // 元のIDのまま復元されるため、既存ログのタスクとの紐づけが無関係なタスクを
+                    // 指してしまわないよう解除する(ログ自体は設定画面で引き続き見られる)。
+                    db.operationLogDao().clearTaskGroupIds()
+                }
             }
         } catch (e: Exception) {
             // DB側が失敗した場合は、直前で入れ替えたディレクトリを元に戻す
