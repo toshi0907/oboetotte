@@ -5,6 +5,7 @@ import androidx.core.app.NotificationManagerCompat
 import com.toshi0907.oboetotte.data.AppDatabase
 import com.toshi0907.oboetotte.data.Task
 import com.toshi0907.oboetotte.data.attachmentGroupId
+import com.toshi0907.oboetotte.holiday.HolidayCalendar
 import com.toshi0907.oboetotte.notification.LocationReminderManager
 import com.toshi0907.oboetotte.notification.ReminderScheduler
 import com.toshi0907.oboetotte.oplog.OperationLogger
@@ -62,6 +63,13 @@ object TaskCompletion {
                 intervalDays?.let { RepeatRule.nextDueAtAfterCompletion(dueAt, completedAt, it) }
             rule == RepeatRule.WEEKLY_DAYS && daysOfWeek.isEmpty() -> null
             else -> RepeatRule.nextDueAt(dueAt, rule, daysOfWeek)
+        }?.let { candidate ->
+            // 祝日スキップ・一時停止期間にあたる回は飛ばし、次の有効な回まで進める(不定期は対象外)。
+            val skip = SkipSettings.of(
+                task,
+                if (task.skipHolidays) HolidayCalendar.getHolidays(context) else emptySet()
+            )
+            RepeatRule.skipToValid(candidate, rule ?: return@let candidate, daysOfWeek, skip)
         }
         var nextDueAt: Long? = null
         if (computedNextDueAt != null) {
@@ -84,7 +92,16 @@ object TaskCompletion {
                     task.repeatDates
                 },
                 seriesId = task.attachmentGroupId()
-            )
+            ).let { next ->
+                // 一時停止期間は、次回の期限の時点で既に終わっていれば破棄する(終了後も残り続けないように)。
+                val nextDate = Instant.ofEpochMilli(computedNextDueAt).atZone(ZoneId.systemDefault()).toLocalDate()
+                val pauseEnd = RepeatRule.parseDate(next.pauseEndDate)
+                if (pauseEnd == null || pauseEnd < nextDate) {
+                    next.copy(pauseStartDate = null, pauseEndDate = null)
+                } else {
+                    next
+                }
+            }
             val newId = taskDao.insert(nextTask)
             val inserted = nextTask.copy(id = newId)
             ReminderScheduler.schedule(context, inserted)

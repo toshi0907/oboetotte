@@ -20,6 +20,13 @@ data class Task(
     // repeatRuleがRepeatRule.CUSTOM_DATES(不定期)の場合の日付(ISO-8601の`yyyy-MM-dd`をカンマ区切り)。
     // それ以外のルールではnull(詳細はdocs/architecture/repeat-tasks.md)。
     val repeatDates: String? = null,
+    // 繰り返しの次回の期限が日本の祝日(holiday/HolidayCalendar)にあたる場合、その回を飛ばす。
+    // 不定期(CUSTOM_DATES)以外の繰り返しルールでのみ有効(詳細はdocs/architecture/repeat-tasks.md)。
+    val skipHolidays: Boolean = false,
+    // 繰り返しの一時停止期間(ISO-8601の`yyyy-MM-dd`、両端を含む)。この期間に入る回は飛ばす。
+    // 両方設定されている場合のみ有効で、終了日を過ぎると次回分の生成時に破棄する。
+    val pauseStartDate: String? = null,
+    val pauseEndDate: String? = null,
     val locationName: String? = null,
     val latitude: Double? = null,
     val longitude: Double? = null,

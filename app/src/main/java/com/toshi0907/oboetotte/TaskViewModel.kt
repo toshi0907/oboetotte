@@ -29,6 +29,7 @@ import com.toshi0907.oboetotte.data.TaskTag
 import com.toshi0907.oboetotte.data.TaskTags
 import com.toshi0907.oboetotte.data.VibrationPattern
 import com.toshi0907.oboetotte.data.attachmentGroupId
+import com.toshi0907.oboetotte.holiday.HolidayCalendar
 import com.toshi0907.oboetotte.notification.LocationReminderManager
 import com.toshi0907.oboetotte.notification.LocationTrackingSettings
 import com.toshi0907.oboetotte.notification.ReminderScheduler
@@ -142,10 +143,11 @@ object RepeatRule {
         current: Long,
         rule: String,
         daysOfWeek: Set<Int>,
-        customDates: List<LocalDate> = emptyList()
+        customDates: List<LocalDate> = emptyList(),
+        zone: ZoneId = ZoneId.systemDefault()
     ): Long {
-        if (rule == CUSTOM_DATES) return nextDueAtCustomDates(current, customDates) ?: current
-        val zoned = Instant.ofEpochMilli(current).atZone(ZoneId.systemDefault())
+        if (rule == CUSTOM_DATES) return nextDueAtCustomDates(current, customDates, zone) ?: current
+        val zoned = Instant.ofEpochMilli(current).atZone(zone)
         val next = when (rule) {
             DAILY -> zoned.plusDays(1)
             WEEKLY -> zoned.plusWeeks(1)
@@ -179,6 +181,99 @@ object RepeatRule {
             .toInstant()
             .toEpochMilli()
     }
+
+    /**
+     * 祝日スキップ・一時停止期間を使えるルールか。不定期([CUSTOM_DATES])は日付を明示指定しているため対象外。
+     */
+    fun supportsSkip(rule: String?): Boolean = rule in SKIP_SUPPORTED_RULES
+
+    // バックアップの破損等による未知のルールでは使わないよう、対象ルールを列挙する。
+    private val SKIP_SUPPORTED_RULES = setOf(DAILY, WEEKLY, WEEKLY_DAYS, MONTHLY, AFTER_COMPLETION)
+
+    /**
+     * [skipToValid]で飛ばす回数の上限(無限ループ防止の保険)。一時停止期間は[MAX_PAUSE_DAYS]日以内に制限しており、
+     * 祝日と合わせても毎日の繰り返しで十分に抜けられる回数にしている。
+     */
+    private const val MAX_SKIP_STEPS = 5_000
+
+    /** 一時停止期間として指定できる最長の日数(両端を含む)。 */
+    const val MAX_PAUSE_DAYS = 366L
+
+    /** 一時停止期間として指定・保存できる年の範囲(バックアップの破損等による極端な日付を拒否する)。 */
+    private val PAUSE_YEAR_RANGE = 2000..2100
+
+    /**
+     * 一時停止期間として有効か。開始<=終了で長さが[MAX_PAUSE_DAYS]日以内、かつ両端が[PAUSE_YEAR_RANGE]内であること。
+     * 長さを制限することで、[skipToValid]が上限回数内に必ず期間を抜けられるようにしている。
+     */
+    fun isValidPause(start: LocalDate, end: LocalDate): Boolean =
+        start <= end &&
+            start.year in PAUSE_YEAR_RANGE && end.year in PAUSE_YEAR_RANGE &&
+            java.time.temporal.ChronoUnit.DAYS.between(start, end) < MAX_PAUSE_DAYS
+
+    /** ISO-8601の`yyyy-MM-dd`を解釈する。null・解釈できない値はnull。 */
+    fun parseDate(value: String?): LocalDate? =
+        value?.let { runCatching { LocalDate.parse(it.trim()) }.getOrNull() }
+
+    /**
+     * [candidate]の日付(ローカルタイムゾーン)が[skip]の対象なら、繰り返しルールに沿って次の回へ進め、
+     * 対象外になった最初の期限を返す。[AFTER_COMPLETION]は1日ずつ進める。進められない場合
+     * (未知のルール・上限回数に達した場合)はその時点の期限を返す。
+     */
+    fun skipToValid(
+        candidate: Long,
+        rule: String,
+        daysOfWeek: Set<Int>,
+        skip: SkipSettings,
+        zone: ZoneId = ZoneId.systemDefault()
+    ): Long {
+        if (skip.isEmpty || !supportsSkip(rule)) return candidate
+        var current = candidate
+        repeat(MAX_SKIP_STEPS) {
+            val date = Instant.ofEpochMilli(current).atZone(zone).toLocalDate()
+            if (!skip.isSkipped(date)) return current
+            val next = if (rule == AFTER_COMPLETION) {
+                Instant.ofEpochMilli(current).atZone(zone).plusDays(1).toInstant().toEpochMilli()
+            } else {
+                nextDueAt(current, rule, daysOfWeek, zone = zone)
+            }
+            if (next <= current) return current
+            current = next
+        }
+        return current
+    }
+}
+
+/**
+ * 繰り返しで飛ばす日付の条件。[holidays]は祝日スキップが有効な場合のみ祝日の集合(無効なら空)、
+ * [pauseStart]〜[pauseEnd](両端を含む)は一時停止期間(どちらかがnull、または開始>終了なら無効)。
+ */
+data class SkipSettings(
+    val holidays: Set<LocalDate> = emptySet(),
+    val pauseStart: LocalDate? = null,
+    val pauseEnd: LocalDate? = null
+) {
+    private val hasPause: Boolean =
+        pauseStart != null && pauseEnd != null && RepeatRule.isValidPause(pauseStart, pauseEnd)
+
+    val isEmpty: Boolean get() = holidays.isEmpty() && !hasPause
+
+    fun isSkipped(date: LocalDate): Boolean =
+        date in holidays || (hasPause && date >= pauseStart!! && date <= pauseEnd!!)
+
+    companion object {
+        /** [task]の設定から作る。[holidays]はキャッシュ済みの祝日(祝日スキップが無効なら使わない)。 */
+        fun of(task: Task, holidays: Set<LocalDate>): SkipSettings =
+            if (!RepeatRule.supportsSkip(task.repeatRule)) {
+                SkipSettings()
+            } else {
+                SkipSettings(
+                    holidays = if (task.skipHolidays) holidays else emptySet(),
+                    pauseStart = RepeatRule.parseDate(task.pauseStartDate),
+                    pauseEnd = RepeatRule.parseDate(task.pauseEndDate)
+                )
+            }
+    }
 }
 
 /** [EditTaskDialog]で編集可能な項目をまとめたもの。[TaskViewModel.updateTask]に渡す。 */
@@ -191,6 +286,9 @@ data class TaskEdits(
     val repeatDaysOfWeek: String?,
     val repeatIntervalDays: Int?,
     val repeatDates: String?,
+    val skipHolidays: Boolean = false,
+    val pauseStartDate: String? = null,
+    val pauseEndDate: String? = null,
     val locationName: String?,
     val latitude: Double?,
     val longitude: Double?,
@@ -325,6 +423,47 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
             _updateLastCheckedAt.value = AppUpdateCheckSettings.getLastCheckedAt(appContext)
         }
 
+    /** 祝日データ(繰り返しの祝日スキップ用)の取得状況。設定画面の「祝日データ」に表示する。 */
+    data class HolidayDataState(val fetchedAt: Long?, val holidays: Set<LocalDate>)
+
+    private val _holidayData = MutableStateFlow(
+        HolidayDataState(HolidayCalendar.getFetchedAt(application), HolidayCalendar.getHolidays(application))
+    )
+    val holidayData: StateFlow<HolidayDataState> = _holidayData
+
+    private val _holidayRefreshing = MutableStateFlow(false)
+    val holidayRefreshing: StateFlow<Boolean> = _holidayRefreshing
+
+    // 定期実行(HolidaySyncWorker)による更新も反映するため、updateCheckPrefsListenerと同じ考え方で購読する。
+    private val holidayPrefsListener =
+        SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> reloadHolidayData() }
+
+    private fun reloadHolidayData() {
+        _holidayData.value = HolidayDataState(
+            HolidayCalendar.getFetchedAt(appContext),
+            HolidayCalendar.getHolidays(appContext)
+        )
+    }
+
+    /** 設定画面の「今すぐ更新」。祝日データをAPIから取得し直す。 */
+    fun refreshHolidays() {
+        if (_holidayRefreshing.value) return
+        _holidayRefreshing.value = true
+        viewModelScope.launch {
+            val ok = try {
+                withContext(Dispatchers.IO) { HolidayCalendar.refresh(appContext) }
+            } finally {
+                _holidayRefreshing.value = false
+            }
+            reloadHolidayData()
+            Toast.makeText(
+                appContext,
+                if (ok) "祝日データを更新しました" else "祝日データを取得できませんでした",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
     init {
         // 選択中のタグが削除された・バックアップのインポートで置き換わった場合は、絞り込みを「すべて」に戻す
         // (存在しないタグで絞り込んだまま一覧が空になり、追加したタスクにも存在しないタグが付くのを防ぐ)。
@@ -338,11 +477,13 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
         }
         CloudBackupSettings.addLastResultChangeListener(appContext, cloudBackupPrefsListener)
         AppUpdateCheckSettings.addLastCheckedAtChangeListener(appContext, updateCheckPrefsListener)
+        HolidayCalendar.addChangeListener(appContext, holidayPrefsListener)
     }
 
     override fun onCleared() {
         CloudBackupSettings.removeLastResultChangeListener(appContext, cloudBackupPrefsListener)
         AppUpdateCheckSettings.removeLastCheckedAtChangeListener(appContext, updateCheckPrefsListener)
+        HolidayCalendar.removeChangeListener(appContext, holidayPrefsListener)
     }
 
     /** タスク[id]をDBから直接読み直す(通知・ウィジェットからタスク詳細を開く際、削除済みかの判定に使う)。 */
@@ -458,6 +599,18 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
             // が生成した次回分と合わせてアクティブなインスタンスが重複してしまう)。タスクが
             // 既に削除されていた場合(current == null)も何もせず終了する。
             // 編集ダイアログを開いている間に削除されたタグは付与しない(タグ削除と直列化する)。
+            val pause = run {
+                val start = RepeatRule.parseDate(edits.pauseStartDate)
+                val end = RepeatRule.parseDate(edits.pauseEndDate)
+                // 既に終わった一時停止期間は効果が無く表示が残り続けるだけなので保存しない。
+                if (start != null && end != null && RepeatRule.supportsSkip(edits.repeatRule) &&
+                    RepeatRule.isValidPause(start, end) && end >= LocalDate.now()
+                ) {
+                    start to end
+                } else {
+                    null
+                }
+            }
             val (current, updated) = tagMutex.withLock {
                 val base = taskDao.getById(task.id) ?: return@launch
                 val existingTagIds = taskTagDao.getAll().first().map { it.id }.toSet()
@@ -473,6 +626,11 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                         .takeIf { edits.repeatRule == RepeatRule.AFTER_COMPLETION },
                     // 不定期の日付も同様に、不定期以外へ切り替えたら破棄する。
                     repeatDates = edits.repeatDates.takeIf { edits.repeatRule == RepeatRule.CUSTOM_DATES },
+                    // 祝日スキップ・一時停止期間は不定期以外の繰り返しでのみ保持する。一時停止期間は
+                    // 開始・終了の両方が揃い開始<=終了の場合のみ保持する。
+                    skipHolidays = edits.skipHolidays && RepeatRule.supportsSkip(edits.repeatRule),
+                    pauseStartDate = pause?.first?.toString(),
+                    pauseEndDate = pause?.second?.toString(),
                     locationName = edits.locationName,
                     latitude = edits.latitude,
                     longitude = edits.longitude,
@@ -488,9 +646,33 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                     autoSnoozeMinutes = if (edits.notifyOnlyMode) null else edits.autoSnoozeMinutes,
                     notifyOnlyMode = edits.notifyOnlyMode,
                     vibrationPatternId = edits.vibrationPatternId
-                )
+                ).let { edited ->
+                    // 期限・繰り返し・スキップ設定のいずれかを変えた場合のみ期限を補正する(タイトルの修正等で、
+                    // ユーザーがリスケ等で意図的に選んだ祝日・一時停止期間中の期限を勝手に動かさないため)。
+                    val skipRelatedChanged = edited.dueAt != base.dueAt ||
+                        edited.repeatRule != base.repeatRule ||
+                        edited.repeatDaysOfWeek != base.repeatDaysOfWeek ||
+                        edited.skipHolidays != base.skipHolidays ||
+                        // 一時停止期間は、終了済みの期間を破棄する正規化だけで「変更」とみなさないよう、
+                        // 正規化前の送信値と比較する。
+                        edits.pauseStartDate != base.pauseStartDate ||
+                        edits.pauseEndDate != base.pauseEndDate
+                    if (skipRelatedChanged) withSkipApplied(edited) else edited
+                }
                 taskDao.update(edited)
                 base to edited
+            }
+            if (updated.dueAt != edits.dueAt && updated.dueAt != null) {
+                // 表示中の期限日時通知が残っていると、そのスヌーズで補正前の回の通知が再び出てしまうため消す
+                // (rescheduleTaskと同じ)。
+                NotificationManagerCompat.from(appContext)
+                    .cancel(ReminderScheduler.NOTIFICATION_TAG_DUE, updated.id.toInt())
+                // 期限が祝日・一時停止期間にあたっていたため自動で進めた場合は、その旨を知らせる。
+                Toast.makeText(
+                    appContext,
+                    "祝日・一時停止期間を避けて期限を${formatDueAt(updated.dueAt)}にしました",
+                    Toast.LENGTH_LONG
+                ).show()
             }
             ReminderScheduler.schedule(appContext, updated)
             LocationReminderManager.register(appContext, updated)
@@ -520,6 +702,23 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
             }
             refreshTaskWidget(appContext)
         }
+    }
+
+    /**
+     * 編集の保存時、未完了の今回分の期限が祝日・一時停止期間にあたる場合は、繰り返しルールに沿って
+     * 次の有効な回まで期限を進める(完了時の次回分生成と同じ[RepeatRule.skipToValid]を使う)。
+     */
+    private fun withSkipApplied(task: Task): Task {
+        val dueAt = task.dueAt ?: return task
+        val rule = task.repeatRule ?: return task
+        if (task.isDone || !RepeatRule.supportsSkip(rule)) return task
+        val daysOfWeek = RepeatRule.parseDaysOfWeek(task.repeatDaysOfWeek)
+        if (rule == RepeatRule.WEEKLY_DAYS && daysOfWeek.isEmpty()) return task
+        val skip = SkipSettings.of(
+            task,
+            if (task.skipHolidays) HolidayCalendar.getHolidays(appContext) else emptySet()
+        )
+        return task.copy(dueAt = RepeatRule.skipToValid(dueAt, rule, daysOfWeek, skip))
     }
 
     // リスケボタンの連打で同じ期限から二重に加算されないよう、読み込み→書き込みを直列化する。

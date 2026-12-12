@@ -120,6 +120,9 @@ object BackupManager {
                             put("repeatDaysOfWeek", task.repeatDaysOfWeek ?: JSONObject.NULL)
                             put("repeatIntervalDays", task.repeatIntervalDays ?: JSONObject.NULL)
                             put("repeatDates", task.repeatDates ?: JSONObject.NULL)
+                            put("skipHolidays", task.skipHolidays)
+                            put("pauseStartDate", task.pauseStartDate ?: JSONObject.NULL)
+                            put("pauseEndDate", task.pauseEndDate ?: JSONObject.NULL)
                             put("locationName", task.locationName ?: JSONObject.NULL)
                             put("latitude", task.latitude ?: JSONObject.NULL)
                             put("longitude", task.longitude ?: JSONObject.NULL)
@@ -358,6 +361,7 @@ object BackupManager {
         val tasks = (0 until tasksJson.length()).map { i ->
             val obj = tasksJson.getJSONObject(i)
             val isDone = obj.getBoolean("isDone")
+            val pause = importedPause(obj)
             Task(
                 id = obj.getLong("id"),
                 title = obj.getString("title"),
@@ -382,6 +386,11 @@ object BackupManager {
                         RepeatRule.parseDates(obj.getString("repeatDates")).take(RepeatRule.MAX_CUSTOM_DATES)
                     )
                 },
+                // キーの無い旧形式はオフ・一時停止なし。不定期・繰り返しなしでは保持しない。
+                skipHolidays = obj.optBoolean("skipHolidays", false) &&
+                    RepeatRule.supportsSkip(if (obj.isNull("repeatRule")) null else obj.optString("repeatRule")),
+                pauseStartDate = pause?.first?.toString(),
+                pauseEndDate = pause?.second?.toString(),
                 locationName = if (obj.isNull("locationName")) null else obj.getString("locationName"),
                 latitude = if (obj.isNull("latitude")) null else obj.getDouble("latitude"),
                 longitude = if (obj.isNull("longitude")) null else obj.getDouble("longitude"),
@@ -584,4 +593,16 @@ object BackupManager {
         stream.reset()
         return read == head.size && head.contentEquals(ZIP_MAGIC)
     }
+}
+
+/**
+ * バックアップのタスクから一時停止期間を取り出す。開始・終了の両方が解釈でき[RepeatRule.isValidPause]を満たし、かつ
+ * 祝日スキップ・一時停止を使える繰り返しルールの場合のみ返す(それ以外はnull)。
+ */
+private fun importedPause(obj: JSONObject): Pair<java.time.LocalDate, java.time.LocalDate>? {
+    val rule = if (obj.isNull("repeatRule")) null else obj.optString("repeatRule")
+    if (!RepeatRule.supportsSkip(rule)) return null
+    val start = RepeatRule.parseDate(if (obj.isNull("pauseStartDate")) null else obj.optString("pauseStartDate"))
+    val end = RepeatRule.parseDate(if (obj.isNull("pauseEndDate")) null else obj.optString("pauseEndDate"))
+    return if (start != null && end != null && RepeatRule.isValidPause(start, end)) start to end else null
 }
