@@ -19,6 +19,7 @@ import com.toshi0907.oboetotte.data.Task
 import com.toshi0907.oboetotte.data.TaskAttachment
 import com.toshi0907.oboetotte.data.TaskList
 import com.toshi0907.oboetotte.data.VibrationPattern
+import com.toshi0907.oboetotte.data.attachmentGroupId
 import com.toshi0907.oboetotte.notification.ReminderScheduler
 import com.toshi0907.oboetotte.notification.VibrationPatternPlayer
 import java.io.BufferedInputStream
@@ -31,6 +32,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 
 /**
@@ -414,18 +416,29 @@ object BackupManager {
 
         // 旧形式のバックアップにはoperationLogsキーが無い。その場合はnullとし、端末の既存ログを残す
         // (タスクとの紐づけのみ解除する)。キーがあれば既存ログをこの内容で全件置き換える。
+        // 操作ログは復元できなくても困らない履歴のため、不正な要素はインポート全体を失敗させず読み飛ばす。
+        // taskGroupIdは取り込むタスクのいずれかのattachmentGroupIdと一致する場合のみ維持する
+        // (エクスポート前に削除済みのタスクを指すログの紐づけを残すと、インポート後に同じIDで
+        // 新規作成されたタスクの詳細画面に無関係なログが表示されてしまうため)。
+        val taskGroupIds = tasks.map { it.attachmentGroupId() }.toSet()
         val operationLogsJson = json.optJSONArray("operationLogs")
         val operationLogs = operationLogsJson?.let { array ->
-            (0 until array.length()).map { i ->
-                val obj = array.getJSONObject(i)
-                OperationLog(
-                    id = obj.getLong("id"),
-                    timestamp = obj.getLong("timestamp"),
-                    source = obj.getString("source"),
-                    action = obj.getString("action"),
-                    detail = obj.getString("detail"),
-                    taskGroupId = if (obj.isNull("taskGroupId")) null else obj.getLong("taskGroupId")
-                )
+            (0 until array.length()).mapNotNull { i ->
+                try {
+                    val obj = array.getJSONObject(i)
+                    OperationLog(
+                        id = obj.getLong("id"),
+                        timestamp = obj.getLong("timestamp"),
+                        source = obj.getString("source"),
+                        action = obj.getString("action"),
+                        detail = if (obj.isNull("detail")) "" else obj.getString("detail"),
+                        taskGroupId = (if (obj.isNull("taskGroupId")) null else obj.getLong("taskGroupId"))
+                            ?.takeIf { it in taskGroupIds }
+                    )
+                } catch (e: JSONException) {
+                    Log.w(TAG, "不正な操作ログを読み飛ばしました(index=$i)", e)
+                    null
+                }
             }
         }
 

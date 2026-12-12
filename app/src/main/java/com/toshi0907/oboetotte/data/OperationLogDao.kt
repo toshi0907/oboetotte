@@ -2,6 +2,7 @@ package com.toshi0907.oboetotte.data
 
 import androidx.room.Dao
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
@@ -11,8 +12,11 @@ interface OperationLogDao {
     @Insert
     suspend fun insert(log: OperationLog)
 
-    /** バックアップのインポート用。元のIDのまま一括で取り込む。 */
-    @Insert
+    /**
+     * バックアップのインポート用。元のIDのまま一括で取り込む。不正なファイルでIDが重複していても
+     * インポート全体が失敗しないよう、重複分は無視する。
+     */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAll(logs: List<OperationLog>)
 
     @Query("SELECT * FROM operation_logs ORDER BY timestamp DESC, id DESC")
