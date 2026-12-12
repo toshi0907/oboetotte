@@ -216,4 +216,13 @@ class RepeatRuleTest {
         assertEquals(true, skip.isEmpty)
         assertEquals(false, skip.isSkipped(date("2026-02-05")))
     }
+
+    @Test
+    fun supportsSkip_onlyKnownNonCustomRules() {
+        assertEquals(true, RepeatRule.supportsSkip(RepeatRule.WEEKLY_DAYS))
+        assertEquals(true, RepeatRule.supportsSkip(RepeatRule.AFTER_COMPLETION))
+        assertEquals(false, RepeatRule.supportsSkip(RepeatRule.CUSTOM_DATES))
+        assertEquals(false, RepeatRule.supportsSkip("FOO"))
+        assertEquals(false, RepeatRule.supportsSkip(null))
+    }
 }

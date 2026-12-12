@@ -361,6 +361,7 @@ object BackupManager {
         val tasks = (0 until tasksJson.length()).map { i ->
             val obj = tasksJson.getJSONObject(i)
             val isDone = obj.getBoolean("isDone")
+            val pause = importedPause(obj)
             Task(
                 id = obj.getLong("id"),
                 title = obj.getString("title"),
@@ -388,8 +389,8 @@ object BackupManager {
                 // キーの無い旧形式はオフ・一時停止なし。不定期・繰り返しなしでは保持しない。
                 skipHolidays = obj.optBoolean("skipHolidays", false) &&
                     RepeatRule.supportsSkip(if (obj.isNull("repeatRule")) null else obj.optString("repeatRule")),
-                pauseStartDate = importedPause(obj)?.first?.toString(),
-                pauseEndDate = importedPause(obj)?.second?.toString(),
+                pauseStartDate = pause?.first?.toString(),
+                pauseEndDate = pause?.second?.toString(),
                 locationName = if (obj.isNull("locationName")) null else obj.getString("locationName"),
                 latitude = if (obj.isNull("latitude")) null else obj.getDouble("latitude"),
                 longitude = if (obj.isNull("longitude")) null else obj.getDouble("longitude"),

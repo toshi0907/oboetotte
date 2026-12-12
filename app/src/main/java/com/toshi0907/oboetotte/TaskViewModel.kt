@@ -185,10 +185,13 @@ object RepeatRule {
     /**
      * 祝日スキップ・一時停止期間を使えるルールか。不定期([CUSTOM_DATES])は日付を明示指定しているため対象外。
      */
-    fun supportsSkip(rule: String?): Boolean = rule != null && rule != CUSTOM_DATES
+    fun supportsSkip(rule: String?): Boolean = rule in SKIP_SUPPORTED_RULES
 
-    /** [skipToValid]で飛ばす回数の上限(無限ループ防止の保険。毎日の繰り返しで約3年分)。 */
-    private const val MAX_SKIP_STEPS = 1_000
+    // バックアップの破損等による未知のルールでは使わないよう、対象ルールを列挙する。
+    private val SKIP_SUPPORTED_RULES = setOf(DAILY, WEEKLY, WEEKLY_DAYS, MONTHLY, AFTER_COMPLETION)
+
+    /** [skipToValid]で飛ばす回数の上限(無限ループ防止の保険。毎日の繰り返しで約13年分)。 */
+    private const val MAX_SKIP_STEPS = 5_000
 
     /** ISO-8601の`yyyy-MM-dd`を解釈する。null・解釈できない値はnull。 */
     fun parseDate(value: String?): LocalDate? =
@@ -580,7 +583,10 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
             val pause = run {
                 val start = RepeatRule.parseDate(edits.pauseStartDate)
                 val end = RepeatRule.parseDate(edits.pauseEndDate)
-                if (RepeatRule.supportsSkip(edits.repeatRule) && start != null && end != null && start <= end) {
+                // 既に終わった一時停止期間は効果が無く表示が残り続けるだけなので保存しない。
+                if (RepeatRule.supportsSkip(edits.repeatRule) && start != null && end != null && start <= end &&
+                    end >= LocalDate.now()
+                ) {
                     start to end
                 } else {
                     null
@@ -621,7 +627,17 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                     autoSnoozeMinutes = if (edits.notifyOnlyMode) null else edits.autoSnoozeMinutes,
                     notifyOnlyMode = edits.notifyOnlyMode,
                     vibrationPatternId = edits.vibrationPatternId
-                ).let { withSkipApplied(it) }
+                ).let { edited ->
+                    // 期限・繰り返し・スキップ設定のいずれかを変えた場合のみ期限を補正する(タイトルの修正等で、
+                    // ユーザーがリスケ等で意図的に選んだ祝日・一時停止期間中の期限を勝手に動かさないため)。
+                    val skipRelatedChanged = edited.dueAt != base.dueAt ||
+                        edited.repeatRule != base.repeatRule ||
+                        edited.repeatDaysOfWeek != base.repeatDaysOfWeek ||
+                        edited.skipHolidays != base.skipHolidays ||
+                        edited.pauseStartDate != base.pauseStartDate ||
+                        edited.pauseEndDate != base.pauseEndDate
+                    if (skipRelatedChanged) withSkipApplied(edited) else edited
+                }
                 taskDao.update(edited)
                 base to edited
             }
