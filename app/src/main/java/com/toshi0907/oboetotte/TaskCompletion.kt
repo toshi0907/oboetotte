@@ -86,6 +86,8 @@ object TaskCompletion {
                 checklist = Checklist.resetChecks(latestChecklist),
                 // タグも同様に、詳細画面以外(タグ削除等)で更新されている可能性があるためDBの最新値を引き継ぐ。
                 tagIds = latest.tagIds,
+                // 添付ファイルの保持件数もシリーズ全体へ別途反映されるため、DBの最新値を引き継ぐ。
+                attachmentKeepCount = latest.attachmentKeepCount,
                 // 不定期の日付は、次回の期限より前(消化済み)の分を除いて引き継ぐ。
                 repeatDates = if (rule == RepeatRule.CUSTOM_DATES) {
                     val nextDate = Instant.ofEpochMilli(computedNextDueAt).atZone(ZoneId.systemDefault()).toLocalDate()

@@ -87,6 +87,20 @@ interface TaskDao {
     @Query("SELECT COUNT(*) FROM tasks WHERE seriesId = :groupId OR (seriesId IS NULL AND id = :groupId)")
     suspend fun countByAttachmentGroup(groupId: Long): Int
 
+    /**
+     * 添付ファイルの保持件数([Task.attachmentKeepCount])を、[groupId]をattachmentGroupId()として持つ
+     * 繰り返しシリーズの全インスタンスへまとめて設定する。
+     */
+    @Query("UPDATE tasks SET attachmentKeepCount = :keepCount WHERE seriesId = :groupId OR (seriesId IS NULL AND id = :groupId)")
+    suspend fun updateAttachmentKeepCountForGroup(groupId: Long, keepCount: Int?)
+
+    /**
+     * [groupId]の繰り返しシリーズの添付ファイルの保持件数。最も新しいインスタンス(idが最大)の値を使う。
+     * シリーズのタスクが残っていない場合や、すべて保持する設定の場合はnull。
+     */
+    @Query("SELECT attachmentKeepCount FROM tasks WHERE seriesId = :groupId OR (seriesId IS NULL AND id = :groupId) ORDER BY id DESC LIMIT 1")
+    suspend fun getAttachmentKeepCountForGroup(groupId: Long): Int?
+
     /** 削除した行数を返す(既に削除済みの場合は0)。 */
     @Delete
     suspend fun delete(task: Task): Int

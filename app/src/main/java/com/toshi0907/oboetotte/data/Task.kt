@@ -57,7 +57,11 @@ data class Task(
     // 先送り回数(期限を後ろへずらした回数。Issue #159)。編集での後ろ倒し・リスケ・ワンタップ延期・通知からの延期で
     // 1増やす(通知のスヌーズ・前倒しは数えない)。繰り返しタスクは次回分の生成時に0へ戻す。
     // 詳細はdocs/architecture/postpone-count.md。
-    val postponeCount: Int = 0
+    val postponeCount: Int = 0,
+    // 繰り返しシリーズの添付ファイルの保持件数(Issue #160)。nullならすべて保持、1〜99なら新しい添付を追加した
+    // 時点で最新N件を超えた古い分を自動削除する。シリーズの全インスタンスで同じ値を持つ(編集時にシリーズ全体へ
+    // 反映し、次回分の生成時にも引き継ぐ)。繰り返しなしのタスクではnull。詳細はdocs/architecture/task-attachments.md。
+    val attachmentKeepCount: Int? = null
 )
 
 /**

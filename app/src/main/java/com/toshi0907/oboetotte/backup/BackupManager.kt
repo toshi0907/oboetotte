@@ -6,6 +6,7 @@ import android.util.Log
 import androidx.room.withTransaction
 import com.toshi0907.oboetotte.Checklist
 import com.toshi0907.oboetotte.RepeatRule
+import com.toshi0907.oboetotte.attachment.AttachmentRetention
 import com.toshi0907.oboetotte.attachment.AttachmentStorage
 import com.toshi0907.oboetotte.attachment.DiscardOutputStream
 import com.toshi0907.oboetotte.attachment.SizeLimitExceededException
@@ -141,6 +142,7 @@ object BackupManager {
                             put("completedAt", task.completedAt ?: JSONObject.NULL)
                             put("tagIds", task.tagIds ?: JSONObject.NULL)
                             put("postponeCount", task.postponeCount)
+                            put("attachmentKeepCount", task.attachmentKeepCount ?: JSONObject.NULL)
                         }
                     }
                 )
@@ -427,6 +429,12 @@ object BackupManager {
                     ?.takeIf { it in vibrationPatternIds },
                 // キーの無い旧形式(nullを含む)は0回。範囲外の値はIntの範囲へ丸める(getIntの桁あふれを避ける)。
                 postponeCount = obj.optLong("postponeCount", 0L).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
+                // キーの無い旧形式(nullを含む)は「すべて保持」。繰り返しなしのタスクや範囲外の値も同様。
+                attachmentKeepCount = AttachmentRetention.normalizeKeepCount(
+                    if (obj.isNull("attachmentKeepCount")) null else obj.optLong("attachmentKeepCount", 0L)
+                        .coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
+                    if (obj.isNull("repeatRule")) null else obj.optString("repeatRule")
+                ),
                 // キーの無い旧形式はnull。バックアップに含まれないタグのIDは取り除く。
                 tagIds = if (obj.isNull("tagIds")) {
                     null

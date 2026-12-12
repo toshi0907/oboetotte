@@ -10,6 +10,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
 import com.toshi0907.oboetotte.TaskViewModel
+import com.toshi0907.oboetotte.attachment.AttachmentSettings
 import com.toshi0907.oboetotte.attachment.AttachmentStorage
 import com.toshi0907.oboetotte.attachment.StorageLimitException
 import com.toshi0907.oboetotte.attachment.formatLimitBytes
@@ -76,9 +77,11 @@ class ShareReceiverActivity : ComponentActivity() {
                 // withContextはキャンセルされてもブロックの完了を待ってから戻るため、IOスレッドでの
                 // unpersistedへの追加はfinallyより前に完了している。
                 withContext(Dispatchers.IO) {
+                    // 画像の縮小保存(設定画面の「添付ファイル」)は共有受信でも同じ設定に従う。
+                    val compressImages = AttachmentSettings.isCompressImagesEnabled(applicationContext)
                     uris.forEach { uri ->
                         val copied = try {
-                            AttachmentStorage.copyToStorage(applicationContext, uri)
+                            AttachmentStorage.copyToStorage(applicationContext, uri, compressImages)
                         } catch (e: StorageLimitException) {
                             rejectedCount++
                             null
