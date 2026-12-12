@@ -326,6 +326,16 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
         }
 
     init {
+        // 選択中のタグが削除された・バックアップのインポートで置き換わった場合は、絞り込みを「すべて」に戻す
+        // (存在しないタグで絞り込んだまま一覧が空になり、追加したタスクにも存在しないタグが付くのを防ぐ)。
+        viewModelScope.launch {
+            taskTagDao.getAll().collect { tags ->
+                val selected = _selectedTagId.value
+                if (selected != null && selected != UNASSIGNED_TAG_ID && tags.none { it.id == selected }) {
+                    _selectedTagId.value = null
+                }
+            }
+        }
         CloudBackupSettings.addLastResultChangeListener(appContext, cloudBackupPrefsListener)
         AppUpdateCheckSettings.addLastCheckedAtChangeListener(appContext, updateCheckPrefsListener)
     }
@@ -395,18 +405,20 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
             // 「リスト未登録」フィルタ選択中の追加は、実在しないリストID(UNASSIGNED_LIST_ID)
             // ではなくlistId = nullとして登録する。
             val listId = _selectedListId.value.takeUnless { it == UNASSIGNED_LIST_ID }
-            // タグも同様に、絞り込み中のタグ(「タグなし」以外)を付与して登録する。
-            val tagIds = _selectedTagId.value
-                ?.takeUnless { it == UNASSIGNED_TAG_ID }
-                ?.let { TaskTags.format(listOf(it)) }
-            val newTask = Task(
-                title = trimmed,
-                listId = listId,
-                tagIds = tagIds,
-                dueAt = System.currentTimeMillis() + DEFAULT_DUE_DELAY_MILLIS
-            )
-            val id = taskDao.insert(newTask)
-            val inserted = newTask.copy(id = id)
+            val inserted = tagMutex.withLock {
+                // タグも同様に、絞り込み中のタグ(「タグなし」以外。削除済みのものは除く)を付与して登録する。
+                val existingTagIds = taskTagDao.getAll().first().map { it.id }.toSet()
+                val tagIds = _selectedTagId.value
+                    ?.takeIf { it in existingTagIds }
+                    ?.let { TaskTags.format(listOf(it)) }
+                val newTask = Task(
+                    title = trimmed,
+                    listId = listId,
+                    tagIds = tagIds,
+                    dueAt = System.currentTimeMillis() + DEFAULT_DUE_DELAY_MILLIS
+                )
+                newTask.copy(id = taskDao.insert(newTask))
+            }
             ReminderScheduler.schedule(appContext, inserted)
             logOperation("タスク追加", inserted.logLabel(), inserted.attachmentGroupId())
             refreshTaskWidget(appContext)
@@ -441,38 +453,41 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
             // 誤って古い値へ巻き戻さない(特にisDoneをtrue→falseへ戻すと、既にTaskCompletion.complete
             // が生成した次回分と合わせてアクティブなインスタンスが重複してしまう)。タスクが
             // 既に削除されていた場合(current == null)も何もせず終了する。
-            val current = taskDao.getById(task.id) ?: return@launch
-            // 編集ダイアログを開いている間に削除されたタグは付与しない。
-            val existingTagIds = taskTagDao.getAll().first().map { it.id }.toSet()
-            val updated = current.copy(
-                title = trimmed,
-                listId = edits.listId,
-                tagIds = TaskTags.format(TaskTags.parse(edits.tagIds).filter { it in existingTagIds }),
-                dueAt = edits.dueAt,
-                repeatRule = edits.repeatRule,
-                repeatDaysOfWeek = edits.repeatDaysOfWeek,
-                // 間隔は「完了後に繰り返す」の場合のみ保持し、他のルールへ切り替えたら破棄する。
-                repeatIntervalDays = edits.repeatIntervalDays
-                    .takeIf { edits.repeatRule == RepeatRule.AFTER_COMPLETION },
-                // 不定期の日付も同様に、不定期以外へ切り替えたら破棄する。
-                repeatDates = edits.repeatDates.takeIf { edits.repeatRule == RepeatRule.CUSTOM_DATES },
-                locationName = edits.locationName,
-                latitude = edits.latitude,
-                longitude = edits.longitude,
-                radiusMeters = edits.radiusMeters,
-                notifyOnArrival = edits.notifyOnArrival,
-                notifyOnDeparture = edits.notifyOnDeparture,
-                url = edits.url,
-                memo = edits.memo,
-                checklist = edits.checklist,
-                // 通知のみタスクはスヌーズ機能(手動・オート)を併用しないため、有効な場合は
-                // オートスヌーズの間隔設定を強制的にクリアする(EditTaskDialog側で選択UIを
-                // 隠していても、ここで正規化することでデータの整合性を保証する)。
-                autoSnoozeMinutes = if (edits.notifyOnlyMode) null else edits.autoSnoozeMinutes,
-                notifyOnlyMode = edits.notifyOnlyMode,
-                vibrationPatternId = edits.vibrationPatternId
-            )
-            taskDao.update(updated)
+            // 編集ダイアログを開いている間に削除されたタグは付与しない(タグ削除と直列化する)。
+            val (current, updated) = tagMutex.withLock {
+                val base = taskDao.getById(task.id) ?: return@launch
+                val existingTagIds = taskTagDao.getAll().first().map { it.id }.toSet()
+                val edited = base.copy(
+                    title = trimmed,
+                    listId = edits.listId,
+                    tagIds = TaskTags.format(TaskTags.parse(edits.tagIds).filter { it in existingTagIds }),
+                    dueAt = edits.dueAt,
+                    repeatRule = edits.repeatRule,
+                    repeatDaysOfWeek = edits.repeatDaysOfWeek,
+                    // 間隔は「完了後に繰り返す」の場合のみ保持し、他のルールへ切り替えたら破棄する。
+                    repeatIntervalDays = edits.repeatIntervalDays
+                        .takeIf { edits.repeatRule == RepeatRule.AFTER_COMPLETION },
+                    // 不定期の日付も同様に、不定期以外へ切り替えたら破棄する。
+                    repeatDates = edits.repeatDates.takeIf { edits.repeatRule == RepeatRule.CUSTOM_DATES },
+                    locationName = edits.locationName,
+                    latitude = edits.latitude,
+                    longitude = edits.longitude,
+                    radiusMeters = edits.radiusMeters,
+                    notifyOnArrival = edits.notifyOnArrival,
+                    notifyOnDeparture = edits.notifyOnDeparture,
+                    url = edits.url,
+                    memo = edits.memo,
+                    checklist = edits.checklist,
+                    // 通知のみタスクはスヌーズ機能(手動・オート)を併用しないため、有効な場合は
+                    // オートスヌーズの間隔設定を強制的にクリアする(EditTaskDialog側で選択UIを
+                    // 隠していても、ここで正規化することでデータの整合性を保証する)。
+                    autoSnoozeMinutes = if (edits.notifyOnlyMode) null else edits.autoSnoozeMinutes,
+                    notifyOnlyMode = edits.notifyOnlyMode,
+                    vibrationPatternId = edits.vibrationPatternId
+                )
+                taskDao.update(edited)
+                base to edited
+            }
             ReminderScheduler.schedule(appContext, updated)
             LocationReminderManager.register(appContext, updated)
             val changes = describeTaskChanges(
@@ -702,13 +717,13 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // タグ削除時の各タスクからのID除去(読み込み→書き込み)が、連続した削除操作同士で交錯して
-    // 一方の除去が古い値で上書きされないよう直列化する。
-    private val tagDeletionMutex = Mutex()
+    // タグ削除時の各タスクからのID除去(読み込み→書き込み)と、タスクの追加・編集時のタグの存在確認→書き込みが
+    // 交錯して、削除済みのタグIDがタスクに残らないよう直列化する。
+    private val tagMutex = Mutex()
 
     fun deleteTag(tag: TaskTag) {
         viewModelScope.launch {
-            tagDeletionMutex.withLock {
+            tagMutex.withLock {
                 // 削除したタグを各タスクのtagIdsから取り除く(タグID以外の列は更新しない)。
                 taskDao.getAll().first()
                     .filter { tag.id in TaskTags.parse(it.tagIds) }

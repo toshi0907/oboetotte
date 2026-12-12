@@ -121,10 +121,12 @@ class TaskWidget : GlanceAppWidget() {
             val tagFilteredTasks = when (val tagFilter = prefs[TAG_FILTER_KEY]) {
                 null, ALL_TAGS_VALUE -> listFilteredTasks
                 UNASSIGNED_TAG_VALUE -> listFilteredTasks.filter { it.matchesTagFilter(TaskViewModel.UNASSIGNED_TAG_ID) }
-                // 解釈できない値(破損等)は、存在しないタグを選んだ場合と同じく何も表示しない。
-                else -> listFilteredTasks.filter { task ->
-                    tagFilter.toLongOrNull()?.let { task.matchesTagFilter(it) } ?: false
-                }
+                // 選んだタグが削除された・インポートで置き換わった場合や解釈できない値(破損等)は、
+                // ずっと空のままにならないよう「すべて」として扱う(メイン画面の絞り込み解除と同じ考え方)。
+                else -> tagFilter.toLongOrNull()
+                    ?.takeIf { id -> tags.any { it.id == id } }
+                    ?.let { id -> listFilteredTasks.filter { it.matchesTagFilter(id) } }
+                    ?: listFilteredTasks
             }
 
             val activeDisplayFilters = (prefs[DISPLAY_FILTER_KEY] ?: emptySet())
