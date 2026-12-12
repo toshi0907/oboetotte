@@ -16,14 +16,14 @@ class PostponeOptionTest {
         val now = millis(LocalDateTime.of(2026, 12, 12, 10, 0))
         assertEquals(
             millis(LocalDateTime.of(2026, 12, 12, 21, 30)),
-            PostponeOption.TONIGHT.targetAt(now, presets, zone)
+            PostponeOption.TONIGHT.targetAt(now, presets, zone = zone)
         )
     }
 
     @Test
     fun tonight_nullAfterNightTime() {
         val now = millis(LocalDateTime.of(2026, 12, 12, 21, 30))
-        assertNull(PostponeOption.TONIGHT.targetAt(now, presets, zone))
+        assertNull(PostponeOption.TONIGHT.targetAt(now, presets, zone = zone))
     }
 
     @Test
@@ -31,7 +31,7 @@ class PostponeOptionTest {
         val now = millis(LocalDateTime.of(2026, 12, 31, 23, 50))
         assertEquals(
             millis(LocalDateTime.of(2027, 1, 1, 7, 0)),
-            PostponeOption.TOMORROW_MORNING.targetAt(now, presets, zone)
+            PostponeOption.TOMORROW_MORNING.targetAt(now, presets, zone = zone)
         )
     }
 
@@ -40,7 +40,21 @@ class PostponeOptionTest {
         val now = millis(LocalDateTime.of(2026, 12, 12, 10, 0))
         assertEquals(
             millis(LocalDateTime.of(2026, 12, 12, 20, 0)),
-            PostponeOption.TONIGHT.targetAt(now, emptyMap(), zone)
+            PostponeOption.TONIGHT.targetAt(now, emptyMap(), zone = zone)
+        )
+    }
+
+    @Test
+    fun nullWhenNotLaterThanCurrentDue() {
+        val now = millis(LocalDateTime.of(2026, 12, 12, 10, 0))
+        val dueNextWeek = millis(LocalDateTime.of(2026, 12, 19, 10, 0))
+        assertNull(PostponeOption.TOMORROW_MORNING.targetAt(now, presets, dueNextWeek, zone))
+        val dueTonight = millis(LocalDateTime.of(2026, 12, 12, 21, 30))
+        assertNull(PostponeOption.TONIGHT.targetAt(now, presets, dueTonight, zone))
+        val overdue = millis(LocalDateTime.of(2026, 12, 11, 9, 0))
+        assertEquals(
+            millis(LocalDateTime.of(2026, 12, 12, 21, 30)),
+            PostponeOption.TONIGHT.targetAt(now, presets, overdue, zone)
         )
     }
 }

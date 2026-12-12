@@ -10,8 +10,10 @@ import com.toshi0907.oboetotte.oplog.OperationLogger
 import com.toshi0907.oboetotte.oplog.describeTaskChanges
 import com.toshi0907.oboetotte.oplog.logLabel
 import com.toshi0907.oboetotte.widget.refreshTaskWidget
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * 詳細画面のリスケ([RescheduleOption])・ワンタップ延期([PostponeOption])と、通知のスヌーズ画面からの延期で
@@ -25,9 +27,18 @@ object TaskDueShifter {
      * [snapshot](ボタンを押した時点の表示上のタスク)の期限を[newDueAt]で計算した値へ変更する。DBの最新値が
      * 完了済み・期限なし・[snapshot]と期限が食い違う(既に変更済み等)・リスケ対象外([canReschedule]がfalse)の
      * 場合、[newDueAt]がnullを返した場合は何もしない。更新できた場合のみ通知の再登録・表示済み期限日時通知の消去・
-     * 操作ログ([action]、経路[source])・ウィジェット再描画を行い、trueを返す。
+     * 操作ログ([action]、経路[source])・ウィジェット再描画を行い、trueを返す。呼び出し元(通知のダイアログの
+     * Activity等)が途中で破棄されても、期限の更新後に通知の再登録が漏れないよう[NonCancellable]で実行する。
      */
     suspend fun shift(
+        context: Context,
+        snapshot: Task,
+        source: String,
+        action: String,
+        newDueAt: (Task) -> Long?
+    ): Boolean = withContext(NonCancellable) { shiftLocked(context, snapshot, source, action, newDueAt) }
+
+    private suspend fun shiftLocked(
         context: Context,
         snapshot: Task,
         source: String,

@@ -1,6 +1,7 @@
 package com.toshi0907.oboetotte.notification
 
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Column
@@ -11,6 +12,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.lifecycleScope
@@ -27,6 +29,7 @@ import com.toshi0907.oboetotte.oplog.OperationLogger
 import com.toshi0907.oboetotte.oplog.logLabel
 import com.toshi0907.oboetotte.ui.theme.OboetotteTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -55,9 +58,15 @@ class SnoozePickerActivity : ComponentActivity() {
             }
         }
         val minutesOfDay = DueTimePresetSettings.getAll(applicationContext)
-        val openedAt = System.currentTimeMillis()
 
         setContent {
+            // 「今夜」の有効判定の基準時刻。開いたまま夜の時刻を過ぎた場合にも無効化されるよう1分おきに更新する。
+            val nowMillis by produceState(initialValue = System.currentTimeMillis()) {
+                while (true) {
+                    delay(60_000L)
+                    value = System.currentTimeMillis()
+                }
+            }
             OboetotteTheme {
                 AlertDialog(
                     onDismissRequest = { finish() },
@@ -79,8 +88,9 @@ class SnoozePickerActivity : ComponentActivity() {
                                 PostponeOption.entries.forEach { option ->
                                     TextButton(
                                         onClick = { postponeAndFinish(loaded, option, minutesOfDay) },
-                                        // 「今夜」は設定の夜の時刻を過ぎていれば選べない。
-                                        enabled = option.targetAt(openedAt, minutesOfDay) != null
+                                        // 「今夜」は設定の夜の時刻を過ぎていれば、また延期先が現在の期限以前
+                                        // (前倒し)になる場合は選べない。
+                                        enabled = option.targetAt(nowMillis, minutesOfDay, loaded.dueAt) != null
                                     ) {
                                         Text(option.label)
                                     }
@@ -102,16 +112,20 @@ class SnoozePickerActivity : ComponentActivity() {
     /**
      * タスクの期限([snapshot]の期限から変わっていない場合のみ)を[option]の時刻へ移して終了する。成功時は
      * [TaskDueShifter]が期限日時通知を消去し、新しい期限で通知を再登録する。完了済み・期限が既に変更済み等で
-     * 延期できなかった場合は通知に触れない(スヌーズのキャンセル時と同様、元の通知が残る)。
+     * 延期できなかった場合は通知に触れず(スヌーズのキャンセル時と同様、元の通知が残る)、Toastで知らせる。
      */
     private fun postponeAndFinish(snapshot: Task, option: PostponeOption, minutesOfDay: Map<DueTimeSlot, Int>) {
         lifecycleScope.launch {
-            TaskDueShifter.shift(
+            val shifted = TaskDueShifter.shift(
                 applicationContext,
                 snapshot,
                 OperationLogSource.NOTIFICATION,
                 "延期(${option.label})"
-            ) { option.targetAt(System.currentTimeMillis(), minutesOfDay) }
+            ) { current -> option.targetAt(System.currentTimeMillis(), minutesOfDay, current.dueAt) }
+            if (!shifted) {
+                // 押した時点で夜の時刻を過ぎていた・期限が変更済み等。通知は残したまま知らせる。
+                Toast.makeText(applicationContext, "期限を延期できませんでした", Toast.LENGTH_SHORT).show()
+            }
             finish()
         }
     }

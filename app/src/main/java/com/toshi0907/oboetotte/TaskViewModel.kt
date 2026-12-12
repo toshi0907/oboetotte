@@ -736,13 +736,14 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * タスクの期限を[option](「今夜」「明日の朝」)の時刻へ移す(タップ時点の現在日時が基準。時刻は
-     * 設定画面「期限のクイック選択」の値)。条件は[rescheduleTask]と同じ。
+     * 設定画面「期限のクイック選択」の値)。延期先が現在の期限以前になる場合は何もしない。その他の条件は
+     * [rescheduleTask]と同じ。
      */
     fun postponeTask(task: Task, option: PostponeOption) {
         viewModelScope.launch {
             val minutesOfDay = DueTimePresetSettings.getAll(appContext)
-            TaskDueShifter.shift(appContext, task, OperationLogSource.APP, "延期(${option.label})") {
-                option.targetAt(System.currentTimeMillis(), minutesOfDay)
+            TaskDueShifter.shift(appContext, task, OperationLogSource.APP, "延期(${option.label})") { current ->
+                option.targetAt(System.currentTimeMillis(), minutesOfDay, current.dueAt)
             }
         }
     }

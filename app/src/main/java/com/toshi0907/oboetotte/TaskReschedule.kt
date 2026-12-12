@@ -61,9 +61,15 @@ enum class PostponeOption(val label: String) {
 
     /**
      * [now]を基準にしたこの選択肢の延期先(epoch millis)。[minutesOfDay]は[DueTimePresetSettings.getAll]の値
-     * (欠けている時間帯は既定値)。延期先が[now]以前(「今夜」の時刻を既に過ぎた場合)はnull。
+     * (欠けている時間帯は既定値)。延期先が[now]以前(「今夜」の時刻を既に過ぎた場合)、または[currentDueAt]
+     * (現在の期限)以前になる場合(延期のつもりが前倒しになってしまうため)はnull。
      */
-    fun targetAt(now: Long, minutesOfDay: Map<DueTimeSlot, Int>, zone: ZoneId = ZoneId.systemDefault()): Long? {
+    fun targetAt(
+        now: Long,
+        minutesOfDay: Map<DueTimeSlot, Int>,
+        currentDueAt: Long? = null,
+        zone: ZoneId = ZoneId.systemDefault()
+    ): Long? {
         val target = when (this) {
             TONIGHT -> todayAtMinuteOfDay(
                 now,
@@ -76,6 +82,6 @@ enum class PostponeOption(val label: String) {
                 zone
             )
         }
-        return target.takeIf { it > now }
+        return target.takeIf { it > now && (currentDueAt == null || it > currentDueAt) }
     }
 }

@@ -1603,7 +1603,7 @@ fun TaskDetailDialog(
 ) {
     val context = LocalContext.current
     val current = allTasks.find { it.id == task.id } ?: task
-    // 「今夜」ボタンの有効判定の基準時刻。開いたまま設定の夜の時刻を過ぎた場合にも無効化されるよう1分おきに更新する。
+    // 延期ボタンの有効判定の基準時刻。開いたまま設定の夜の時刻を過ぎた場合にも「今夜」が無効化されるよう1分おきに更新する。
     val nowMillis by produceState(initialValue = System.currentTimeMillis()) {
         while (true) {
             delay(60_000L)
@@ -1683,8 +1683,9 @@ fun TaskDetailDialog(
                         PostponeOption.entries.forEach { option ->
                             OutlinedButton(
                                 onClick = { onPostponeTask(current, option) },
-                                // 「今夜」は設定の夜の時刻を過ぎたら選べない(nowMillisは1分おきに更新)。
-                                enabled = option.targetAt(nowMillis, dueTimePresets) != null,
+                                // 「今夜」は設定の夜の時刻を過ぎたら、また延期先が現在の期限以前(前倒し)になる
+                                // 場合は選べない(nowMillisは1分おきに更新)。
+                                enabled = option.targetAt(nowMillis, dueTimePresets, current.dueAt) != null,
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
