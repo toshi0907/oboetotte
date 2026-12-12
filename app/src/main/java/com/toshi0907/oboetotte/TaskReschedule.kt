@@ -47,3 +47,35 @@ fun Task.rescheduled(option: RescheduleOption, zone: ZoneId = ZoneId.systemDefau
     val oldDueAt = dueAt ?: return null
     return copy(dueAt = rescheduledDueAt(oldDueAt, option, zone))
 }
+
+/**
+ * 通知のスヌーズ画面・詳細画面からのワンタップ延期の選択肢(Issue #157)。リスケ([RescheduleOption])と異なり
+ * **タップ時点の現在日時**を基準に、設定画面「期限のクイック選択」の時刻([DueTimePresetSettings])へ期限を移す。
+ */
+enum class PostponeOption(val label: String) {
+    /** タップ時点の当日の「夜」の時刻。既に過ぎていれば選べない。 */
+    TONIGHT("今夜"),
+
+    /** タップ時点の翌日の「朝」の時刻。 */
+    TOMORROW_MORNING("明日の朝");
+
+    /**
+     * [now]を基準にしたこの選択肢の延期先(epoch millis)。[minutesOfDay]は[DueTimePresetSettings.getAll]の値
+     * (欠けている時間帯は既定値)。延期先が[now]以前(「今夜」の時刻を既に過ぎた場合)はnull。
+     */
+    fun targetAt(now: Long, minutesOfDay: Map<DueTimeSlot, Int>, zone: ZoneId = ZoneId.systemDefault()): Long? {
+        val target = when (this) {
+            TONIGHT -> todayAtMinuteOfDay(
+                now,
+                minutesOfDay[DueTimeSlot.NIGHT] ?: DueTimeSlot.NIGHT.defaultMinuteOfDay,
+                zone
+            )
+            TOMORROW_MORNING -> tomorrowAtMinuteOfDay(
+                now,
+                minutesOfDay[DueTimeSlot.MORNING] ?: DueTimeSlot.MORNING.defaultMinuteOfDay,
+                zone
+            )
+        }
+        return target.takeIf { it > now }
+    }
+}
