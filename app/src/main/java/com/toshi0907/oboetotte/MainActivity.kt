@@ -57,6 +57,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DateRangePicker
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -77,6 +78,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -152,6 +154,7 @@ import com.toshi0907.oboetotte.ui.theme.Green40
 import com.toshi0907.oboetotte.ui.theme.Green80
 import com.toshi0907.oboetotte.ui.theme.OboetotteTheme
 import com.toshi0907.oboetotte.update.AppUpdateChecker
+import com.toshi0907.oboetotte.holiday.HolidaySyncScheduler
 import com.toshi0907.oboetotte.update.AppUpdateCheckScheduler
 import com.toshi0907.oboetotte.update.AppUpdateCheckSettings
 import com.toshi0907.oboetotte.update.AppUpdateInstaller
@@ -160,6 +163,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -293,6 +297,8 @@ class MainActivity : ComponentActivity() {
                     val cloudBackupLastError by taskViewModel.cloudBackupLastError.collectAsState()
                     val cloudBackupRunning by taskViewModel.cloudBackupRunning.collectAsState()
                     val updateLastCheckedAt by taskViewModel.updateLastCheckedAt.collectAsState()
+                    val holidayData by taskViewModel.holidayData.collectAsState()
+                    val holidayRefreshing by taskViewModel.holidayRefreshing.collectAsState()
                     val selectedListId by taskViewModel.selectedListId.collectAsState()
                     val tags by taskViewModel.tags.collectAsState()
                     val selectedTagId by taskViewModel.selectedTagId.collectAsState()
@@ -379,6 +385,11 @@ class MainActivity : ComponentActivity() {
                         AppUpdateCheckScheduler.ensureScheduled(context)
                     }
                     LaunchedEffect(Unit) {
+                        // 繰り返しの祝日スキップ用の祝日データを週1回取得する定期実行を起動する
+                        // (初回は登録直後に実行される)。既に動作中なら何もしない。
+                        HolidaySyncScheduler.ensureScheduled(context)
+                    }
+                    LaunchedEffect(Unit) {
                         // 完了から設定日数を経過した完了済みタスクを起動のたびに削除し、アプリを
                         // 開いていない間も削除が進むよう1日1回の定期実行(CompletedTaskCleanupWorker)
                         // を起動する。既に動作中なら何もしない。
@@ -418,7 +429,10 @@ class MainActivity : ComponentActivity() {
                     }
                     // タグ一覧はタスクのタイトル表示(先頭のタグ名)・詳細/編集ダイアログ等、画面の深い階層で
                     // 広く参照するため、引数でのバケツリレーではなくCompositionLocalで渡す。
-                    CompositionLocalProvider(LocalTaskTags provides tags) {
+                    CompositionLocalProvider(
+                        LocalTaskTags provides tags,
+                        LocalHolidays provides holidayData.holidays
+                    ) {
                         when (currentScreen) {
                             MainScreen.Tasks -> TaskScreen(
                                 tasks = tasks,
@@ -551,6 +565,9 @@ class MainActivity : ComponentActivity() {
                                     checkForUpdate()
                                 },
                                 onDownloadUpdate = ::downloadAndInstallUpdate,
+                                holidayData = holidayData,
+                                holidayRefreshing = holidayRefreshing,
+                                onRefreshHolidays = taskViewModel::refreshHolidays,
                                 onOpenOperationLogs = { currentScreen = MainScreen.OperationLog },
                                 onBack = { currentScreen = MainScreen.Tasks },
                                 modifier = Modifier.padding(innerPadding)
@@ -691,6 +708,18 @@ internal fun locationLabel(task: Task): String? {
 }
 
 internal fun repeatRuleLabel(task: Task): String? {
+    val base = baseRepeatRuleLabel(task) ?: return null
+    if (!RepeatRule.supportsSkip(task.repeatRule)) return base
+    val suffix = buildList {
+        if (task.skipHolidays) add("祝日休み")
+        val start = RepeatRule.parseDate(task.pauseStartDate)
+        val end = RepeatRule.parseDate(task.pauseEndDate)
+        if (start != null && end != null) add("停止 ${formatShortDateWithDay(start)}〜${formatShortDateWithDay(end)}")
+    }
+    return if (suffix.isEmpty()) base else "$base・${suffix.joinToString("・")}"
+}
+
+private fun baseRepeatRuleLabel(task: Task): String? {
     val rule = task.repeatRule ?: return null
     return when (rule) {
         RepeatRule.DAILY -> "毎日"
@@ -1128,6 +1157,12 @@ fun TaskScreen(
  * タグ名表示や、詳細・編集ダイアログでのタグ表示・選択に使う(プレビュー等で未提供の場合は空)。
  */
 val LocalTaskTags = compositionLocalOf<List<TaskTag>> { emptyList() }
+
+/**
+ * キャッシュ済みの日本の祝日([TaskViewModel.holidayData])。カレンダー表示の将来の予定で、
+ * 祝日スキップが有効な繰り返しの回を飛ばすのに使う(未提供・未取得の場合は空)。
+ */
+val LocalHolidays = compositionLocalOf<Set<LocalDate>> { emptySet() }
 
 /** 表示フィルタのメイン画面上での表示名。 */
 internal val TaskDisplayFilter.label: String
@@ -1863,6 +1898,9 @@ fun SettingsScreen(
     isDownloadingUpdate: Boolean = false,
     onCheckForUpdate: () -> Unit = {},
     onDownloadUpdate: (String) -> Unit = {},
+    holidayData: TaskViewModel.HolidayDataState? = null,
+    holidayRefreshing: Boolean = false,
+    onRefreshHolidays: () -> Unit = {},
     onOpenOperationLogs: () -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier
@@ -2028,6 +2066,27 @@ fun SettingsScreen(
                         Text("変更")
                     }
                 }
+            }
+
+            Text(
+                text = "祝日データ",
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.padding(top = 8.dp)
+            )
+            val holidays = holidayData?.holidays.orEmpty()
+            val holidayFetchedAt = holidayData?.fetchedAt
+            Text(
+                text = when {
+                    holidayFetchedAt == null -> "最終取得: まだ取得していません"
+                    holidays.isEmpty() -> "最終取得: ${formatDueAt(holidayFetchedAt)}"
+                    else -> "最終取得: ${formatDueAt(holidayFetchedAt)}" +
+                        "(${holidays.min()}〜${holidays.max()}、${holidays.size}日)"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            TextButton(onClick = onRefreshHolidays, enabled = !holidayRefreshing) {
+                Text(if (holidayRefreshing) "取得中…" else "今すぐ更新")
             }
 
             Text(
@@ -3258,6 +3317,10 @@ fun EditTaskDialog(
             RepeatRule.parseDates(task.repeatDates).filter { it >= today || it == originalDueDate }.toSet()
         )
     }
+    var skipHolidays by remember(task.id) { mutableStateOf(task.skipHolidays) }
+    var pauseStart by remember(task.id) { mutableStateOf(RepeatRule.parseDate(task.pauseStartDate)) }
+    var pauseEnd by remember(task.id) { mutableStateOf(RepeatRule.parseDate(task.pauseEndDate)) }
+    var showPausePicker by remember { mutableStateOf(false) }
     var autoSnoozeMinutes by remember(task.id) { mutableStateOf(task.autoSnoozeMinutes) }
     var notifyOnlyMode by remember(task.id) { mutableStateOf(task.notifyOnlyMode) }
     var vibrationPatternId by remember(task.id) { mutableStateOf(task.vibrationPatternId) }
@@ -3527,6 +3590,53 @@ fun EditTaskDialog(
                             text = "曜日を1つ以上選択してください",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+                if (RepeatRule.supportsSkip(repeatRule)) {
+                    // 祝日・一時停止期間にあたる回は飛ばす(不定期は日付を明示指定しているため対象外)。
+                    FilterChip(
+                        selected = skipHolidays,
+                        onClick = { skipHolidays = !skipHolidays },
+                        label = { Text("祝日をスキップ") }
+                    )
+                    if (skipHolidays && LocalHolidays.current.isEmpty()) {
+                        Text(
+                            text = "祝日データが未取得のため、取得できるまでは祝日もスキップされません" +
+                                "(設定画面の「祝日データ」から取得できます)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        val start = pauseStart
+                        val end = pauseEnd
+                        Text(
+                            text = if (start != null && end != null) {
+                                "一時停止: ${formatShortDateWithDay(start)}〜${formatShortDateWithDay(end)}"
+                            } else {
+                                "一時停止: なし"
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = { showPausePicker = true }) {
+                            Text("期間を選択")
+                        }
+                        if (start != null || end != null) {
+                            TextButton(onClick = {
+                                pauseStart = null
+                                pauseEnd = null
+                            }) {
+                                Text("解除")
+                            }
+                        }
+                    }
+                    if (skipHolidays || pauseStart != null) {
+                        Text(
+                            text = "対象の日にあたる回は作成・通知せず、次の回へ進めます。" +
+                                "今の期限が対象の日の場合も保存時に次の回へ進めます",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -3943,6 +4053,9 @@ fun EditTaskDialog(
                                 null
                             },
                             repeatDates = customAligned?.let { RepeatRule.formatDates(it.second) },
+                            skipHolidays = skipHolidays && RepeatRule.supportsSkip(repeatRule),
+                            pauseStartDate = pauseStart?.takeIf { RepeatRule.supportsSkip(repeatRule) }?.toString(),
+                            pauseEndDate = pauseEnd?.takeIf { RepeatRule.supportsSkip(repeatRule) }?.toString(),
                             locationName = location?.name,
                             latitude = location?.latitude,
                             longitude = location?.longitude,
@@ -3993,6 +4106,43 @@ fun EditTaskDialog(
             }
         ) {
             DatePicker(state = dateState)
+        }
+    }
+
+    if (showPausePicker) {
+        // DatePicker系の日付はUTCの0時(epoch millis)で表現されるため、LocalDateとはUTCで相互変換する。
+        val rangeState = rememberDateRangePickerState(
+            initialSelectedStartDateMillis = pauseStart?.atStartOfDay(ZoneOffset.UTC)?.toInstant()?.toEpochMilli(),
+            initialSelectedEndDateMillis = pauseEnd?.atStartOfDay(ZoneOffset.UTC)?.toInstant()?.toEpochMilli()
+        )
+        DatePickerDialog(
+            onDismissRequest = { showPausePicker = false },
+            confirmButton = {
+                TextButton(
+                    enabled = rangeState.selectedStartDateMillis != null,
+                    onClick = {
+                        val startMillis = rangeState.selectedStartDateMillis ?: return@TextButton
+                        // 終了日を選ばなかった場合は開始日の1日だけを一時停止にする。
+                        val endMillis = rangeState.selectedEndDateMillis ?: startMillis
+                        pauseStart = Instant.ofEpochMilli(startMillis).atZone(ZoneOffset.UTC).toLocalDate()
+                        pauseEnd = Instant.ofEpochMilli(endMillis).atZone(ZoneOffset.UTC).toLocalDate()
+                        showPausePicker = false
+                    }
+                ) {
+                    Text("設定")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPausePicker = false }) {
+                    Text("キャンセル")
+                }
+            }
+        ) {
+            DateRangePicker(
+                state = rangeState,
+                title = { Text("一時停止する期間", modifier = Modifier.padding(start = 24.dp, top = 16.dp)) },
+                modifier = Modifier.weight(1f)
+            )
         }
     }
 

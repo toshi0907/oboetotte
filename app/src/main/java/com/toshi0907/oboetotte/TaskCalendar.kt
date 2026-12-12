@@ -91,7 +91,8 @@ fun buildCalendarEntries(
     rangeStart: LocalDate,
     rangeEndInclusive: LocalDate,
     today: LocalDate,
-    zone: ZoneId
+    zone: ZoneId,
+    holidays: Set<LocalDate> = emptySet()
 ): Map<LocalDate, List<CalendarEntry>> {
     val startMillis = rangeStart.atStartOfDay(zone).toInstant().toEpochMilli()
     val endMillis = rangeEndInclusive.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
@@ -109,11 +110,19 @@ fun buildCalendarEntries(
         val daysOfWeek = RepeatRule.parseDaysOfWeek(task.repeatDaysOfWeek)
         if (rule == RepeatRule.WEEKLY_DAYS && daysOfWeek.isEmpty()) continue
         val customDates = RepeatRule.parseDates(task.repeatDates)
+        // 完了時の次回分生成と同じく、祝日・一時停止期間にあたる回は飛ばす。
+        val skip = SkipSettings.of(task, holidays)
 
         var current = dueAt
         var steps = 0
         while (steps++ < MAX_PROJECTION_STEPS) {
-            val next = RepeatRule.nextDueAt(current, rule, daysOfWeek, customDates)
+            val next = RepeatRule.skipToValid(
+                RepeatRule.nextDueAt(current, rule, daysOfWeek, customDates, zone),
+                rule,
+                daysOfWeek,
+                skip,
+                zone
+            )
             if (next <= current || next >= limit) break
             current = next
             // 期限切れのまま残っている繰り返しタスクの場合、過去の日付にも次回以降の分が並んでしまうため、
@@ -162,7 +171,8 @@ fun TaskCalendar(
     selectedTagId: Long? = null,
     nowMillis: Long,
     onViewTask: (Task) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    holidays: Set<LocalDate> = LocalHolidays.current
 ) {
     val zone = ZoneId.systemDefault()
     val today = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
@@ -182,8 +192,8 @@ fun TaskCalendar(
                 it.matchesListFilter(selectedListId) && it.matchesTagFilter(selectedTagId)
         }
     }
-    val entriesByDate = remember(candidates, gridStart, gridEnd, today) {
-        buildCalendarEntries(candidates, gridStart, gridEnd, today, zone)
+    val entriesByDate = remember(candidates, gridStart, gridEnd, today, holidays) {
+        buildCalendarEntries(candidates, gridStart, gridEnd, today, zone, holidays)
     }
 
     val density = LocalDensity.current
@@ -276,8 +286,8 @@ fun TaskCalendar(
     selectedDate?.let { date ->
         // 前後の月にはみ出した日付もタップできるため、表示中の範囲外の日付でも正しく一覧を出せるよう
         // その日だけを対象に計算し直す。
-        val dayEntries = remember(candidates, date, today) {
-            buildCalendarEntries(candidates, date, date, today, zone)[date].orEmpty()
+        val dayEntries = remember(candidates, date, today, holidays) {
+            buildCalendarEntries(candidates, date, date, today, zone, holidays)[date].orEmpty()
         }
         ModalBottomSheet(onDismissRequest = { selectedDate = null }) {
             CalendarDaySheetContent(
