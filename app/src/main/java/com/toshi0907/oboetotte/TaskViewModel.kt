@@ -25,6 +25,7 @@ import com.toshi0907.oboetotte.data.SavedLocation
 import com.toshi0907.oboetotte.data.Task
 import com.toshi0907.oboetotte.data.TaskAttachment
 import com.toshi0907.oboetotte.data.TaskList
+import androidx.room.withTransaction
 import com.toshi0907.oboetotte.data.ChecklistTemplate
 import com.toshi0907.oboetotte.data.TaskTag
 import com.toshi0907.oboetotte.data.TaskTags
@@ -936,7 +937,10 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // 同名テンプレートの有無の確認→追加/上書きが交錯して同名のテンプレートが重複しないよう直列化する。
+    // バックアップのインポート(BackupManager)とも交錯しないよう、確認と書き込みは1つのDBトランザクションで行う
+    // (インポート側の置き換えもwithTransactionのため、SQLiteの書き込みロックで直列化される)。
     private val checklistTemplateMutex = Mutex()
+    private val appDatabase = AppDatabase.getInstance(application)
 
     /**
      * タスクの編集画面の「テンプレートとして保存」。[overwrite]が`false`で同名([Checklist.normalizeText]後の
@@ -957,9 +961,11 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         viewModelScope.launch {
-            val result = checklistTemplateMutex.withLock {
+            val result = checklistTemplateMutex.withLock { appDatabase.withTransaction {
                 val existing = checklistTemplateDao.findByName(trimmed)
                 when {
+                    // 上書きの確認中に対象が削除された場合は、勝手に作り直さず呼び出し元に知らせる。
+                    existing == null && overwrite -> ChecklistTemplateSaveResult.NOT_FOUND
                     existing == null -> {
                         checklistTemplateDao.insert(ChecklistTemplate(name = trimmed, items = formatted))
                         ChecklistTemplateSaveResult.SAVED
@@ -969,7 +975,7 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                         ChecklistTemplateSaveResult.OVERWRITTEN
                     else -> ChecklistTemplateSaveResult.NOT_FOUND
                 }
-            }
+            } }
             val count = Checklist.parse(formatted).size
             when (result) {
                 ChecklistTemplateSaveResult.SAVED ->
@@ -1000,7 +1006,7 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         viewModelScope.launch {
-            val result = checklistTemplateMutex.withLock {
+            val result = checklistTemplateMutex.withLock { appDatabase.withTransaction {
                 val sameName = checklistTemplateDao.findByName(trimmed)
                 when {
                     sameName != null && sameName.id != template?.id -> ChecklistTemplateSaveResult.NAME_EXISTS
@@ -1012,7 +1018,7 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                         ChecklistTemplateSaveResult.OVERWRITTEN
                     else -> ChecklistTemplateSaveResult.NOT_FOUND
                 }
-            }
+            } }
             val count = Checklist.parse(formatted).size
             when (result) {
                 ChecklistTemplateSaveResult.SAVED ->

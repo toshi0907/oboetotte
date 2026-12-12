@@ -2742,6 +2742,9 @@ fun ManageChecklistTemplatesDialog(
     var editing by remember { mutableStateOf<ChecklistTemplate?>(null) }
     var creating by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<ChecklistTemplate?>(null) }
+    // 編集ダイアログを開くたびに進める番号。保存結果が返る前に閉じて別のテンプレートを開いた場合、
+    // 古い保存結果で新しい編集ダイアログを閉じないようにする。
+    var editorSession by remember { mutableIntStateOf(0) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -2768,14 +2771,20 @@ fun ManageChecklistTemplatesDialog(
                             template = template,
                             modifier = Modifier
                                 .weight(1f)
-                                .clickable { editing = template }
+                                .clickable {
+                                    editorSession++
+                                    editing = template
+                                }
                         )
                         TextButton(onClick = { deleting = template }) {
                             Text("削除")
                         }
                     }
                 }
-                TextButton(onClick = { creating = true }) {
+                TextButton(onClick = {
+                    editorSession++
+                    creating = true
+                }) {
                     Text("新規作成")
                 }
             }
@@ -2793,21 +2802,25 @@ fun ManageChecklistTemplatesDialog(
             template = target,
             otherNames = templates.filter { it.id != target?.id }.map { it.name }.toSet(),
             onConfirm = { name, items ->
+                val session = editorSession
                 onSave(target, name, items) { result ->
-                    when (result) {
-                        ChecklistTemplateSaveResult.SAVED, ChecklistTemplateSaveResult.OVERWRITTEN -> {
-                            editing = null
-                            creating = false
+                    // 保存結果が返る前に別の編集ダイアログへ切り替わっていたら、新しい方を閉じない。
+                    if (session == editorSession) {
+                        when (result) {
+                            ChecklistTemplateSaveResult.SAVED, ChecklistTemplateSaveResult.OVERWRITTEN -> {
+                                editing = null
+                                creating = false
+                            }
+                            // 一覧の表示後に同名のテンプレートが追加された場合等。編集中の内容を残すためダイアログは閉じない。
+                            ChecklistTemplateSaveResult.NAME_EXISTS ->
+                                Toast.makeText(context, "同じ名前のテンプレートがあります", Toast.LENGTH_SHORT).show()
+                            ChecklistTemplateSaveResult.NOT_FOUND -> {
+                                Toast.makeText(context, "テンプレートは削除されています", Toast.LENGTH_SHORT).show()
+                                editing = null
+                                creating = false
+                            }
+                            ChecklistTemplateSaveResult.INVALID -> {}
                         }
-                        // 一覧の表示後に同名のテンプレートが追加された場合等。編集中の内容を残すためダイアログは閉じない。
-                        ChecklistTemplateSaveResult.NAME_EXISTS ->
-                            Toast.makeText(context, "同じ名前のテンプレートがあります", Toast.LENGTH_SHORT).show()
-                        ChecklistTemplateSaveResult.NOT_FOUND -> {
-                            Toast.makeText(context, "テンプレートは削除されています", Toast.LENGTH_SHORT).show()
-                            editing = null
-                            creating = false
-                        }
-                        ChecklistTemplateSaveResult.INVALID -> {}
                     }
                 }
             },

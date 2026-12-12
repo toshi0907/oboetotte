@@ -463,7 +463,7 @@ object BackupManager {
 
         // チェックリストのテンプレート機能追加前のバックアップにはchecklistTemplatesキーが無い。その場合は
         // null とし、端末上の既存のテンプレートを消さずに残す(操作ログと同じ扱い)。名前・項目が空になるもの、
-        // 名前・IDが重複するもの(不正・改ざんされたファイル)は取り込まない。
+        // 名前が重複するもの(不正・改ざんされたファイル)は取り込まない。
         val checklistTemplatesJson = json.optJSONArray("checklistTemplates")
         val checklistTemplates = if (checklistTemplatesJson == null) {
             null
@@ -475,9 +475,11 @@ object BackupManager {
                 if (name.isEmpty() || items == null) {
                     null
                 } else {
-                    ChecklistTemplate(id = obj.getLong("id"), name = name, items = items)
+                    // テンプレートは他のデータから参照されないため、IDは引き継がず採番し直す
+                    // (不正な巨大IDで以降の自動採番ができなくなるのを防ぐ)。
+                    ChecklistTemplate(name = name, items = items)
                 }
-            }.distinctBy { it.name }.distinctBy { it.id }
+            }.distinctBy { it.name }
         }
 
         val attachmentsJson = json.optJSONArray("attachments")
