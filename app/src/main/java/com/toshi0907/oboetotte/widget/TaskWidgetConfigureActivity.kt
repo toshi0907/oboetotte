@@ -25,6 +25,7 @@ import com.toshi0907.oboetotte.TaskDisplayFilter
 import com.toshi0907.oboetotte.label
 import com.toshi0907.oboetotte.data.AppDatabase
 import com.toshi0907.oboetotte.data.TaskList
+import com.toshi0907.oboetotte.data.TaskTag
 import com.toshi0907.oboetotte.oplog.OperationLogSource
 import com.toshi0907.oboetotte.oplog.OperationLogger
 import com.toshi0907.oboetotte.ui.theme.OboetotteTheme
@@ -62,10 +63,13 @@ class TaskWidgetConfigureActivity : ComponentActivity() {
                 var selectedListFilter by remember { mutableStateOf(TaskWidget.ALL_LISTS_VALUE) }
                 var selectedDisplayFilters by remember { mutableStateOf<Set<TaskDisplayFilter>>(emptySet()) }
                 var lists by remember { mutableStateOf<List<TaskList>>(emptyList()) }
+                var selectedTagFilter by remember { mutableStateOf(TaskWidget.ALL_TAGS_VALUE) }
+                var tags by remember { mutableStateOf<List<TaskTag>>(emptyList()) }
 
                 LaunchedEffect(Unit) {
-                    lists = AppDatabase.getInstance(this@TaskWidgetConfigureActivity)
-                        .taskListDao().getAll().first()
+                    val db = AppDatabase.getInstance(this@TaskWidgetConfigureActivity)
+                    lists = db.taskListDao().getAll().first()
+                    tags = db.taskTagDao().getAll().first()
                 }
 
                 AlertDialog(
@@ -104,6 +108,27 @@ class TaskWidgetConfigureActivity : ComponentActivity() {
                                     )
                                 }
                             }
+                            Text("表示するタグ")
+                            Column {
+                                FilterChip(
+                                    selected = selectedTagFilter == TaskWidget.ALL_TAGS_VALUE,
+                                    onClick = { selectedTagFilter = TaskWidget.ALL_TAGS_VALUE },
+                                    label = { Text("すべて") }
+                                )
+                                FilterChip(
+                                    selected = selectedTagFilter == TaskWidget.UNASSIGNED_TAG_VALUE,
+                                    onClick = { selectedTagFilter = TaskWidget.UNASSIGNED_TAG_VALUE },
+                                    label = { Text("タグなし") }
+                                )
+                                tags.forEach { tag ->
+                                    val value = tag.id.toString()
+                                    FilterChip(
+                                        selected = selectedTagFilter == value,
+                                        onClick = { selectedTagFilter = value },
+                                        label = { Text(tag.name) }
+                                    )
+                                }
+                            }
                             Text("表示フィルタ")
                             Column {
                                 FilterChip(
@@ -127,7 +152,14 @@ class TaskWidgetConfigureActivity : ComponentActivity() {
                     confirmButton = {
                         TextButton(
                             onClick = {
-                                confirmAndFinish(selectedBackground, selectedListFilter, selectedDisplayFilters, lists)
+                                confirmAndFinish(
+                                    selectedBackground,
+                                    selectedListFilter,
+                                    selectedTagFilter,
+                                    selectedDisplayFilters,
+                                    lists,
+                                    tags
+                                )
                             }
                         ) {
                             Text("追加")
@@ -149,17 +181,26 @@ class TaskWidgetConfigureActivity : ComponentActivity() {
         else -> lists.find { it.id.toString() == listFilter }?.name ?: listFilter
     }
 
+    private fun tagFilterLabel(tagFilter: String, tags: List<TaskTag>): String = when (tagFilter) {
+        TaskWidget.ALL_TAGS_VALUE -> "すべて"
+        TaskWidget.UNASSIGNED_TAG_VALUE -> "タグなし"
+        else -> tags.find { it.id.toString() == tagFilter }?.name ?: tagFilter
+    }
+
     private fun confirmAndFinish(
         background: WidgetBackground,
         listFilter: String,
+        tagFilter: String,
         displayFilters: Set<TaskDisplayFilter>,
-        lists: List<TaskList>
+        lists: List<TaskList>,
+        tags: List<TaskTag>
     ) {
         lifecycleScope.launch {
             val glanceId = GlanceAppWidgetManager(this@TaskWidgetConfigureActivity).getGlanceIdBy(appWidgetId)
             updateAppWidgetState(this@TaskWidgetConfigureActivity, glanceId) { prefs ->
                 prefs[TaskWidget.BACKGROUND_KEY] = background.name
                 prefs[TaskWidget.LIST_FILTER_KEY] = listFilter
+                prefs[TaskWidget.TAG_FILTER_KEY] = tagFilter
                 prefs[TaskWidget.DISPLAY_FILTER_KEY] = displayFilters.map { it.name }.toSet()
             }
             refreshTaskWidget(this@TaskWidgetConfigureActivity)
@@ -167,7 +208,8 @@ class TaskWidgetConfigureActivity : ComponentActivity() {
                 this@TaskWidgetConfigureActivity,
                 OperationLogSource.WIDGET,
                 "ウィジェット設定",
-                "ウィジェット追加(背景: ${background.label}、リスト: ${listFilterLabel(listFilter, lists)}、表示フィルタ: " +
+                "ウィジェット追加(背景: ${background.label}、リスト: ${listFilterLabel(listFilter, lists)}、" +
+                    "タグ: ${tagFilterLabel(tagFilter, tags)}、表示フィルタ: " +
                     displayFilters.joinToString("・") { it.label }.ifEmpty { "なし" } + ")"
             )
 

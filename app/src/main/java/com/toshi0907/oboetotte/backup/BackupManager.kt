@@ -18,6 +18,8 @@ import com.toshi0907.oboetotte.data.SavedLocation
 import com.toshi0907.oboetotte.data.Task
 import com.toshi0907.oboetotte.data.TaskAttachment
 import com.toshi0907.oboetotte.data.TaskList
+import com.toshi0907.oboetotte.data.TaskTag
+import com.toshi0907.oboetotte.data.TaskTags
 import com.toshi0907.oboetotte.data.VibrationPattern
 import com.toshi0907.oboetotte.data.attachmentGroupId
 import com.toshi0907.oboetotte.notification.ReminderScheduler
@@ -69,6 +71,10 @@ object BackupManager {
         val db = AppDatabase.getInstance(context)
         val lists = db.taskListDao().getAll().first()
         val tasks = db.taskDao().getAll().first()
+        // タグはタスクより後に読む。読み込みの合間に作成・付与されたタグがあっても、先に読んだタスクには
+        // 含まれないため「定義の無いタグへの参照」がバックアップに入らない(合間に削除されたタグへの参照は
+        // インポート時に取り除かれる)。
+        val tags = db.taskTagDao().getAll().first()
         val savedLocations = db.savedLocationDao().getAll().first()
         val attachments = db.taskAttachmentDao().getAll().first()
         val vibrationPatterns = db.vibrationPatternDao().getAll().first()
@@ -84,6 +90,17 @@ object BackupManager {
                         JSONObject().apply {
                             put("id", list.id)
                             put("name", list.name)
+                        }
+                    }
+                )
+            )
+            put(
+                "tags",
+                JSONArray(
+                    tags.map { tag ->
+                        JSONObject().apply {
+                            put("id", tag.id)
+                            put("name", tag.name)
                         }
                     }
                 )
@@ -117,6 +134,7 @@ object BackupManager {
                             put("notifyOnlyMode", task.notifyOnlyMode)
                             put("vibrationPatternId", task.vibrationPatternId ?: JSONObject.NULL)
                             put("completedAt", task.completedAt ?: JSONObject.NULL)
+                            put("tagIds", task.tagIds ?: JSONObject.NULL)
                         }
                     }
                 )
@@ -304,6 +322,18 @@ object BackupManager {
             TaskList(id = obj.getLong("id"), name = obj.getString("name"))
         }
 
+        // タグ機能追加前のバックアップにはtagsキーが無いため、無ければ空扱いにする。
+        val tagsJson = json.optJSONArray("tags")
+        val tags = if (tagsJson == null) {
+            emptyList()
+        } else {
+            (0 until tagsJson.length()).map { i ->
+                val obj = tagsJson.getJSONObject(i)
+                TaskTag(id = obj.getLong("id"), name = obj.getString("name"))
+            }
+        }
+        val tagIdSet = tags.map { it.id }.toSet()
+
         // 旧形式のバックアップにはvibrationPatternsキーが無いため、無ければ空扱いにする。
         // 設定画面で入力できない範囲の値(不正・改ざんされたファイル)は取り込まない。
         val vibrationPatternsJson = json.optJSONArray("vibrationPatterns")
@@ -371,6 +401,12 @@ object BackupManager {
                 // 参照先のパターンがバックアップに含まれていなければ、パターン未使用として取り込む。
                 vibrationPatternId = (if (obj.isNull("vibrationPatternId")) null else obj.getLong("vibrationPatternId"))
                     ?.takeIf { it in vibrationPatternIds },
+                // キーの無い旧形式はnull。バックアップに含まれないタグのIDは取り除く。
+                tagIds = if (obj.isNull("tagIds")) {
+                    null
+                } else {
+                    TaskTags.format(TaskTags.parse(obj.getString("tagIds")).filter { it in tagIdSet })
+                },
                 // completedAtキーの無い旧形式のバックアップの完了済みタスクは、DBマイグレーション
                 // (MIGRATION_22_23)と同じ考え方でインポート時点を完了日時とみなす。未完了タスクには
                 // 完了日時を持たせない。
@@ -502,7 +538,9 @@ object BackupManager {
                 db.savedLocationDao().deleteAll()
                 db.taskAttachmentDao().deleteAll()
                 db.vibrationPatternDao().deleteAll()
+                db.taskTagDao().deleteAll()
                 db.taskListDao().insertAll(lists)
+                db.taskTagDao().insertAll(tags)
                 db.taskDao().insertAll(tasks)
                 db.savedLocationDao().insertAll(savedLocations)
                 db.taskAttachmentDao().insertAll(attachments)

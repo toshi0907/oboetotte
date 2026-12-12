@@ -17,9 +17,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         LocationUpdateLog::class,
         GeofenceState::class,
         VibrationPattern::class,
-        OperationLog::class
+        OperationLog::class,
+        TaskTag::class
     ],
-    version = 28,
+    version = 29,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -32,6 +33,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun geofenceStateDao(): GeofenceStateDao
     abstract fun vibrationPatternDao(): VibrationPatternDao
     abstract fun operationLogDao(): OperationLogDao
+    abstract fun taskTagDao(): TaskTagDao
 
     companion object {
         @Volatile
@@ -285,6 +287,18 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        // タグ(Issue #163)。タグ本体のテーブルと、タスク側のタグID(カンマ区切り)の列を追加する。
+        private val MIGRATION_28_29 = object : Migration(28, 29) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `task_tags` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`name` TEXT NOT NULL)"
+                )
+                db.execSQL("ALTER TABLE tasks ADD COLUMN tagIds TEXT")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -314,7 +328,8 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_24_25,
                         MIGRATION_25_26,
                         MIGRATION_26_27,
-                        MIGRATION_27_28
+                        MIGRATION_27_28,
+                        MIGRATION_28_29
                     )
                     .fallbackToDestructiveMigration()
                     .build().also { instance = it }

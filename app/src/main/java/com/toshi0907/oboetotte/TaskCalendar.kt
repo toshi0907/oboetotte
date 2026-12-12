@@ -50,6 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.toshi0907.oboetotte.data.Task
+import com.toshi0907.oboetotte.data.titleWithTags
 import com.toshi0907.oboetotte.ui.theme.Green40
 import com.toshi0907.oboetotte.ui.theme.Green80
 import java.time.Instant
@@ -150,7 +151,7 @@ private val CellDateTextStyle = CellEntryTextStyle.copy(fontSize = 11.sp, lineHe
 
 /**
  * メイン画面のカレンダー表示。[tasks]には全タスクを渡し、表示対象(未完了・期限ありの親タスクで
- * [selectedListId]のリスト絞り込みに合致するもの)はここで絞り込む。日付をタップすると、その日の
+ * [selectedListId]のリスト絞り込み・[selectedTagId]のタグ絞り込みに合致するもの)はここで絞り込む。日付をタップすると、その日の
  * タスク一覧をボトムシートで表示し、各行のタップで[onViewTask](確認ダイアログ)を呼ぶ。
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -158,6 +159,7 @@ private val CellDateTextStyle = CellEntryTextStyle.copy(fontSize = 11.sp, lineHe
 fun TaskCalendar(
     tasks: List<Task>,
     selectedListId: Long?,
+    selectedTagId: Long? = null,
     nowMillis: Long,
     onViewTask: (Task) -> Unit,
     modifier: Modifier = Modifier
@@ -174,9 +176,10 @@ fun TaskCalendar(
     val gridStart = firstOfMonth.minusDays(leadingDays.toLong())
     val gridEnd = gridStart.plusDays(weekCount * 7L - 1)
 
-    val candidates = remember(tasks, selectedListId) {
+    val candidates = remember(tasks, selectedListId, selectedTagId) {
         tasks.filter {
-            it.parentTaskId == null && !it.isDone && it.dueAt != null && it.matchesListFilter(selectedListId)
+            it.parentTaskId == null && !it.isDone && it.dueAt != null &&
+                it.matchesListFilter(selectedListId) && it.matchesTagFilter(selectedTagId)
         }
     }
     val entriesByDate = remember(candidates, gridStart, gridEnd, today) {
@@ -407,7 +410,7 @@ private fun CalendarEntryLabel(entry: CalendarEntry, nowMillis: Long, modifier: 
         contentAlignment = Alignment.CenterStart
     ) {
         Text(
-            text = if (entry.isProjected) "↻${entry.task.title}" else entry.task.title,
+            text = entry.task.titleWithTags(LocalTaskTags.current).let { if (entry.isProjected) "↻$it" else it },
             style = CellEntryTextStyle,
             color = colors.content,
             maxLines = 1,
@@ -463,7 +466,7 @@ private fun CalendarDaySheetContent(
                         modifier = Modifier.width(44.dp)
                     )
                     Text(
-                        text = entry.task.title,
+                        text = entry.task.titleWithTags(LocalTaskTags.current),
                         color = when {
                             entry.isProjected -> colors.content
                             entry.task.isOverdue(nowMillis) -> MaterialTheme.colorScheme.error
