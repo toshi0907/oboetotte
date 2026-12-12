@@ -42,6 +42,12 @@ object Checklist {
     /** 繰り返しタスクの次回分用に、項目はそのままですべて未チェックに戻す。 */
     fun resetChecks(value: String?): String? = format(parse(value).map { it.copy(checked = false) })
 
+    /**
+     * テンプレート([com.toshi0907.oboetotte.data.ChecklistTemplate.items])として保存する文字列。
+     * チェック状態は保存せずすべて未チェックにする。空の項目しか無ければnull。
+     */
+    fun formatTemplate(items: List<ChecklistItem>): String? = format(items.map { it.copy(checked = false) })
+
     /** 改行等を空白にまとめ、前後の空白を除く。 */
     fun normalizeText(text: String): String = toSingleLine(text).trim()
 

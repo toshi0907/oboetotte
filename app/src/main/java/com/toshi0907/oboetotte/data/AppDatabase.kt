@@ -18,9 +18,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         GeofenceState::class,
         VibrationPattern::class,
         OperationLog::class,
-        TaskTag::class
+        TaskTag::class,
+        ChecklistTemplate::class
     ],
-    version = 30,
+    version = 31,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -34,6 +35,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun vibrationPatternDao(): VibrationPatternDao
     abstract fun operationLogDao(): OperationLogDao
     abstract fun taskTagDao(): TaskTagDao
+    abstract fun checklistTemplateDao(): ChecklistTemplateDao
 
     companion object {
         @Volatile
@@ -308,6 +310,18 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        // チェックリストのテンプレート(Issue #158)。
+        private val MIGRATION_30_31 = object : Migration(30, 31) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `checklist_templates` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`name` TEXT NOT NULL, " +
+                        "`items` TEXT NOT NULL)"
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -339,7 +353,8 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_26_27,
                         MIGRATION_27_28,
                         MIGRATION_28_29,
-                        MIGRATION_29_30
+                        MIGRATION_29_30,
+                        MIGRATION_30_31
                     )
                     .fallbackToDestructiveMigration()
                     .build().also { instance = it }

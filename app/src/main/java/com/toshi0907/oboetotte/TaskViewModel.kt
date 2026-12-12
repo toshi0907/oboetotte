@@ -25,6 +25,7 @@ import com.toshi0907.oboetotte.data.SavedLocation
 import com.toshi0907.oboetotte.data.Task
 import com.toshi0907.oboetotte.data.TaskAttachment
 import com.toshi0907.oboetotte.data.TaskList
+import com.toshi0907.oboetotte.data.ChecklistTemplate
 import com.toshi0907.oboetotte.data.TaskTag
 import com.toshi0907.oboetotte.data.TaskTags
 import com.toshi0907.oboetotte.data.VibrationPattern
@@ -314,11 +315,15 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
     private val vibrationPatternDao = AppDatabase.getInstance(application).vibrationPatternDao()
     private val operationLogDao = AppDatabase.getInstance(application).operationLogDao()
     private val taskTagDao = AppDatabase.getInstance(application).taskTagDao()
+    private val checklistTemplateDao = AppDatabase.getInstance(application).checklistTemplateDao()
 
     val lists: StateFlow<List<TaskList>> = taskListDao.getAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val tags: StateFlow<List<TaskTag>> = taskTagDao.getAll()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val checklistTemplates: StateFlow<List<ChecklistTemplate>> = checklistTemplateDao.getAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val savedLocations: StateFlow<List<SavedLocation>> = savedLocationDao.getAll()
@@ -927,6 +932,72 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
             }
             logOperation("タグ削除", "「${tag.name}」")
             refreshTaskWidget(appContext)
+        }
+    }
+
+    // 同名テンプレートの有無の確認→追加/上書きが交錯して同名のテンプレートが重複しないよう直列化する。
+    private val checklistTemplateMutex = Mutex()
+
+    /**
+     * タスクの編集画面の「テンプレートとして保存」。同名([Checklist.normalizeText]後の名前で比較)の
+     * テンプレートがあれば内容を上書きし、無ければ新規に追加する(上書きの確認はUI側で行う)。
+     * チェック状態は保存しない。
+     */
+    fun saveChecklistTemplate(name: String, items: List<ChecklistItem>) {
+        val trimmed = Checklist.normalizeText(name)
+        val formatted = Checklist.formatTemplate(items)
+        if (trimmed.isEmpty() || formatted == null) return
+        viewModelScope.launch {
+            val overwritten = checklistTemplateMutex.withLock {
+                val existing = checklistTemplateDao.findByName(trimmed)
+                if (existing != null) {
+                    checklistTemplateDao.update(existing.copy(items = formatted))
+                } else {
+                    checklistTemplateDao.insert(ChecklistTemplate(name = trimmed, items = formatted))
+                }
+                existing != null
+            }
+            logOperation(
+                if (overwritten) "チェックリストのテンプレート上書き" else "チェックリストのテンプレート追加",
+                "「$trimmed」(${Checklist.parse(formatted).size}項目)"
+            )
+        }
+    }
+
+    /**
+     * 設定画面からのテンプレートの新規作成([template]が`null`)・編集。他のテンプレートと同名になる場合は
+     * 保存しない(UI側でも同名を弾いているが、確認と書き込みの間の変更に備えて再確認する)。
+     */
+    fun upsertChecklistTemplate(template: ChecklistTemplate?, name: String, items: List<ChecklistItem>) {
+        val trimmed = Checklist.normalizeText(name)
+        val formatted = Checklist.formatTemplate(items)
+        if (trimmed.isEmpty() || formatted == null) return
+        viewModelScope.launch {
+            val saved = checklistTemplateMutex.withLock {
+                val sameName = checklistTemplateDao.findByName(trimmed)
+                if (sameName != null && sameName.id != template?.id) return@withLock false
+                if (template == null) {
+                    checklistTemplateDao.insert(ChecklistTemplate(name = trimmed, items = formatted))
+                } else {
+                    checklistTemplateDao.update(template.copy(name = trimmed, items = formatted))
+                }
+                true
+            }
+            if (!saved) return@launch
+            val count = Checklist.parse(formatted).size
+            if (template == null) {
+                logOperation("チェックリストのテンプレート追加", "「$trimmed」(${count}項目)")
+            } else {
+                val nameChange = if (template.name != trimmed) "「${template.name}」→「$trimmed」" else "「$trimmed」"
+                logOperation("チェックリストのテンプレート変更", "$nameChange(${count}項目)")
+            }
+        }
+    }
+
+    fun deleteChecklistTemplate(template: ChecklistTemplate) {
+        viewModelScope.launch {
+            checklistTemplateMutex.withLock { checklistTemplateDao.delete(template) }
+            logOperation("チェックリストのテンプレート削除", "「${template.name}」")
         }
     }
 

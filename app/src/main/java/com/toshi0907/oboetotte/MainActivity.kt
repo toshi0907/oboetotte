@@ -131,6 +131,7 @@ import com.toshi0907.oboetotte.backup.CloudBackupSettings
 import com.toshi0907.oboetotte.cleanup.CompletedTaskCleanup
 import com.toshi0907.oboetotte.cleanup.CompletedTaskCleanupScheduler
 import com.toshi0907.oboetotte.cleanup.CompletedTaskCleanupSettings
+import com.toshi0907.oboetotte.data.ChecklistTemplate
 import com.toshi0907.oboetotte.data.LocationUpdateLog
 import com.toshi0907.oboetotte.data.LocationUpdateType
 import com.toshi0907.oboetotte.data.NotificationLog
@@ -301,6 +302,7 @@ class MainActivity : ComponentActivity() {
                     val holidayRefreshing by taskViewModel.holidayRefreshing.collectAsState()
                     val selectedListId by taskViewModel.selectedListId.collectAsState()
                     val tags by taskViewModel.tags.collectAsState()
+                    val checklistTemplates by taskViewModel.checklistTemplates.collectAsState()
                     val selectedTagId by taskViewModel.selectedTagId.collectAsState()
                     val showCompleted by taskViewModel.showCompleted.collectAsState()
                     val activeDisplayFilters by taskViewModel.activeDisplayFilters.collectAsState()
@@ -431,7 +433,11 @@ class MainActivity : ComponentActivity() {
                     // 広く参照するため、引数でのバケツリレーではなくCompositionLocalで渡す。
                     CompositionLocalProvider(
                         LocalTaskTags provides tags,
-                        LocalHolidays provides holidayData.holidays
+                        LocalHolidays provides holidayData.holidays,
+                        LocalChecklistTemplates provides ChecklistTemplateSupport(
+                            templates = checklistTemplates,
+                            onSave = taskViewModel::saveChecklistTemplate
+                        )
                     ) {
                         when (currentScreen) {
                             MainScreen.Tasks -> TaskScreen(
@@ -495,6 +501,9 @@ class MainActivity : ComponentActivity() {
                                 onAddSavedLocation = taskViewModel::addSavedLocation,
                                 onUpdateSavedLocation = taskViewModel::updateSavedLocation,
                                 onDeleteSavedLocation = taskViewModel::deleteSavedLocation,
+                                checklistTemplates = checklistTemplates,
+                                onSaveChecklistTemplate = taskViewModel::upsertChecklistTemplate,
+                                onDeleteChecklistTemplate = taskViewModel::deleteChecklistTemplate,
                                 vibrationPatterns = vibrationPatterns,
                                 onAddVibrationPattern = taskViewModel::addVibrationPattern,
                                 onUpdateVibrationPattern = taskViewModel::updateVibrationPattern,
@@ -1160,6 +1169,18 @@ fun TaskScreen(
  * タグ名表示や、詳細・編集ダイアログでのタグ表示・選択に使う(プレビュー等で未提供の場合は空)。
  */
 val LocalTaskTags = compositionLocalOf<List<TaskTag>> { emptyList() }
+
+/** チェックリストのテンプレート一覧と、編集画面の「テンプレートとして保存」の処理([TaskViewModel.saveChecklistTemplate])。 */
+data class ChecklistTemplateSupport(
+    val templates: List<ChecklistTemplate> = emptyList(),
+    val onSave: (name: String, items: List<ChecklistItem>) -> Unit = { _, _ -> }
+)
+
+/**
+ * [EditTaskDialog]から参照するチェックリストのテンプレート。[EditTaskDialog]は複数の画面から開かれるため、
+ * タグと同様に引数のバケツリレーではなくCompositionLocalで渡す(未提供の場合はテンプレート無し)。
+ */
+val LocalChecklistTemplates = compositionLocalOf { ChecklistTemplateSupport() }
 
 /**
  * キャッシュ済みの日本の祝日([TaskViewModel.holidayData])。カレンダー表示の将来の予定で、
@@ -1883,6 +1904,9 @@ fun SettingsScreen(
     onAddSavedLocation: (String, Double, Double, Int) -> Unit,
     onUpdateSavedLocation: (SavedLocation, String, Int) -> Unit,
     onDeleteSavedLocation: (SavedLocation) -> Unit,
+    checklistTemplates: List<ChecklistTemplate> = emptyList(),
+    onSaveChecklistTemplate: (ChecklistTemplate?, String, List<ChecklistItem>) -> Unit = { _, _, _ -> },
+    onDeleteChecklistTemplate: (ChecklistTemplate) -> Unit = {},
     vibrationPatterns: List<VibrationPattern> = emptyList(),
     onAddVibrationPattern: (String, Long, Long, Long) -> Unit = { _, _, _, _ -> },
     onUpdateVibrationPattern: (VibrationPattern, String, Long, Long, Long) -> Unit = { _, _, _, _, _ -> },
@@ -1930,6 +1954,7 @@ fun SettingsScreen(
 ) {
     var showManageLists by remember { mutableStateOf(false) }
     var showManageTags by remember { mutableStateOf(false) }
+    var showManageChecklistTemplates by remember { mutableStateOf(false) }
     var showManageLocations by remember { mutableStateOf(false) }
     var showManageVibrationPatterns by remember { mutableStateOf(false) }
     var showLocationDebug by remember { mutableStateOf(false) }
@@ -2015,6 +2040,15 @@ fun SettingsScreen(
             )
             TextButton(onClick = { showManageTags = true }) {
                 Text("タグを編集")
+            }
+
+            Text(
+                text = "チェックリストのテンプレート",
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.padding(top = 8.dp)
+            )
+            TextButton(onClick = { showManageChecklistTemplates = true }) {
+                Text("テンプレートを編集")
             }
 
             Text(
@@ -2317,6 +2351,15 @@ fun SettingsScreen(
             onRenameTag = onRenameTag,
             onDeleteTag = onDeleteTag,
             onDismiss = { showManageTags = false }
+        )
+    }
+
+    if (showManageChecklistTemplates) {
+        ManageChecklistTemplatesDialog(
+            templates = checklistTemplates,
+            onSave = onSaveChecklistTemplate,
+            onDelete = onDeleteChecklistTemplate,
+            onDismiss = { showManageChecklistTemplates = false }
         )
     }
 
@@ -2670,6 +2713,296 @@ fun ManageTagsDialog(
         onRename = onRenameTag,
         onDelete = onDeleteTag,
         onDismiss = onDismiss
+    )
+}
+
+/**
+ * 設定画面の「テンプレートを編集」。チェックリストのテンプレートの一覧を表示し、名前のタップで編集、
+ * 「削除」で削除、「新規作成」で追加する(編集・新規作成は[EditChecklistTemplateDialog])。
+ */
+@Composable
+fun ManageChecklistTemplatesDialog(
+    templates: List<ChecklistTemplate>,
+    onSave: (ChecklistTemplate?, String, List<ChecklistItem>) -> Unit,
+    onDelete: (ChecklistTemplate) -> Unit,
+    onDismiss: () -> Unit
+) {
+    // 編集中のテンプレート。新規作成中はcreatingをtrueにする。
+    var editing by remember { mutableStateOf<ChecklistTemplate?>(null) }
+    var creating by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf<ChecklistTemplate?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("テンプレートを編集") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (templates.isEmpty()) {
+                    Text(
+                        text = "テンプレートはありません。タスクの編集画面の「テンプレートとして保存」からも作成できます",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                templates.forEach { template ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        ChecklistTemplateSummary(
+                            template = template,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { editing = template }
+                        )
+                        TextButton(onClick = { deleting = template }) {
+                            Text("削除")
+                        }
+                    }
+                }
+                TextButton(onClick = { creating = true }) {
+                    Text("新規作成")
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("閉じる")
+            }
+        }
+    )
+
+    val target = editing
+    if (target != null || creating) {
+        EditChecklistTemplateDialog(
+            template = target,
+            otherNames = templates.filter { it.id != target?.id }.map { it.name }.toSet(),
+            onConfirm = { name, items ->
+                onSave(target, name, items)
+                editing = null
+                creating = false
+            },
+            onDismiss = {
+                editing = null
+                creating = false
+            }
+        )
+    }
+
+    deleting?.let { template ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("テンプレートを削除") },
+            text = { Text("「${template.name}」を削除しますか？(タスクのチェックリストには影響しません)") },
+            confirmButton = {
+                TextButton(onClick = {
+                    onDelete(template)
+                    deleting = null
+                }) {
+                    Text("削除")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleting = null }) {
+                    Text("キャンセル")
+                }
+            }
+        )
+    }
+}
+
+/** テンプレートの名前と項目(先頭の数件)の表示。設定画面の一覧・編集画面の「テンプレートから追加」で共通。 */
+@Composable
+private fun ChecklistTemplateSummary(template: ChecklistTemplate, modifier: Modifier = Modifier) {
+    val items = Checklist.parse(template.items)
+    Column(modifier = modifier) {
+        Text(text = "${template.name}(${items.size}項目)")
+        Text(
+            text = items.take(5).joinToString("、") { it.text } + if (items.size > 5) "…" else "",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/**
+ * テンプレートの新規作成([template]が`null`)・編集。項目は1行1項目の複数行入力で編集する。
+ * [otherNames]と同名(前後の空白を除いて比較)の場合は保存できない。
+ */
+@Composable
+private fun EditChecklistTemplateDialog(
+    template: ChecklistTemplate?,
+    otherNames: Set<String>,
+    onConfirm: (String, List<ChecklistItem>) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var name by remember(template?.id) { mutableStateOf(template?.name ?: "") }
+    var itemsText by remember(template?.id) {
+        mutableStateOf(Checklist.parse(template?.items).joinToString("\n") { it.text })
+    }
+    val normalizedName = Checklist.normalizeText(name)
+    val items = Checklist.itemsFromInput(itemsText)
+    val duplicated = normalizedName in otherNames
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (template == null) "テンプレートを作成" else "テンプレートを編集") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = Checklist.toSingleLine(it) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("テンプレート名") },
+                    singleLine = true,
+                    isError = duplicated,
+                    supportingText = if (duplicated) {
+                        { Text("同じ名前のテンプレートがあります") }
+                    } else {
+                        null
+                    }
+                )
+                OutlinedTextField(
+                    value = itemsText,
+                    onValueChange = { itemsText = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("項目(1行に1項目)") },
+                    minLines = 4
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(normalizedName, items) },
+                enabled = normalizedName.isNotEmpty() && items.isNotEmpty() && !duplicated
+            ) {
+                Text("保存")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("キャンセル")
+            }
+        }
+    )
+}
+
+/** 編集画面の「テンプレートから追加」。タップしたテンプレートの項目をチェックリストの末尾に追加する。 */
+@Composable
+private fun ChecklistTemplatePickerDialog(
+    templates: List<ChecklistTemplate>,
+    onSelect: (ChecklistTemplate) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("テンプレートから追加") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (templates.isEmpty()) {
+                    Text(
+                        text = "テンプレートはありません。「テンプレートとして保存」または設定画面の「テンプレートを編集」から作成できます",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                templates.forEach { template ->
+                    ChecklistTemplateSummary(
+                        template = template,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelect(template) }
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("閉じる")
+            }
+        }
+    )
+}
+
+/**
+ * 編集画面の「テンプレートとして保存」。テンプレート名を入力させ、[existingNames]に同名(前後の空白を除いて比較)が
+ * あれば上書きの確認を挟む。
+ */
+@Composable
+private fun SaveChecklistTemplateDialog(
+    existingNames: Set<String>,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    var confirmingOverwrite by remember { mutableStateOf(false) }
+    val normalizedName = Checklist.normalizeText(name)
+
+    if (confirmingOverwrite) {
+        AlertDialog(
+            onDismissRequest = { confirmingOverwrite = false },
+            title = { Text("テンプレートを上書き") },
+            text = { Text("「$normalizedName」は既にあります。内容を上書きしますか？") },
+            confirmButton = {
+                TextButton(onClick = { onConfirm(normalizedName) }) {
+                    Text("上書き")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmingOverwrite = false }) {
+                    Text("キャンセル")
+                }
+            }
+        )
+        return
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("テンプレートとして保存") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "現在のチェックリストの項目を保存します(チェック状態は保存しません)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = Checklist.toSingleLine(it) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("テンプレート名") },
+                    singleLine = true
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    if (normalizedName in existingNames) confirmingOverwrite = true else onConfirm(normalizedName)
+                },
+                enabled = normalizedName.isNotEmpty()
+            ) {
+                Text("保存")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("キャンセル")
+            }
+        }
     )
 }
 
@@ -3320,6 +3653,9 @@ fun EditTaskDialog(
     }
     var nextChecklistKey by remember(task.id) { mutableIntStateOf(checklistItems.size) }
     var checklistInput by remember(task.id) { mutableStateOf("") }
+    val checklistTemplateSupport = LocalChecklistTemplates.current
+    var showChecklistTemplatePicker by remember { mutableStateOf(false) }
+    var showSaveChecklistTemplate by remember { mutableStateOf(false) }
     var dueAt by remember(task.id) { mutableStateOf(task.dueAt) }
     var repeatRule by remember(task.id) { mutableStateOf(task.repeatRule) }
     var selectedDays by remember(task.id) {
@@ -3989,6 +4325,21 @@ fun EditTaskDialog(
                         Text("追加")
                     }
                 }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    TextButton(onClick = { showChecklistTemplatePicker = true }) {
+                        Text("テンプレートから追加")
+                    }
+                    // 未確定の入力欄の内容も含めて保存する(「保存」時と同じく項目として扱う)。
+                    TextButton(
+                        onClick = { showSaveChecklistTemplate = true },
+                        enabled = checklistItems.isNotEmpty() || Checklist.itemsFromInput(checklistInput).isNotEmpty()
+                    ) {
+                        Text("テンプレートとして保存")
+                    }
+                }
 
                 EditTaskSectionTitle("添付ファイル")
                 attachments.forEach { attachment ->
@@ -4230,6 +4581,36 @@ fun EditTaskDialog(
             onAddAttachment = onAddAttachment,
             onDeleteAttachment = onDeleteAttachment,
             onDismiss = { nestedTask = null }
+        )
+    }
+
+    if (showChecklistTemplatePicker) {
+        ChecklistTemplatePickerDialog(
+            templates = checklistTemplateSupport.templates,
+            onSelect = { template ->
+                // テンプレートの項目を未チェックで末尾に追加する(既存項目と重複していてもそのまま追加)。
+                val added = Checklist.parse(template.items).map { it.copy(checked = false) }
+                checklistItems = checklistItems +
+                    added.mapIndexed { i, item -> EditingChecklistItem(nextChecklistKey + i, item) }
+                nextChecklistKey += added.size
+                showChecklistTemplatePicker = false
+            },
+            onDismiss = { showChecklistTemplatePicker = false }
+        )
+    }
+
+    if (showSaveChecklistTemplate) {
+        SaveChecklistTemplateDialog(
+            existingNames = checklistTemplateSupport.templates.map { it.name }.toSet(),
+            onConfirm = { name ->
+                checklistTemplateSupport.onSave(
+                    name,
+                    checklistItems.map { it.item } + Checklist.itemsFromInput(checklistInput)
+                )
+                showSaveChecklistTemplate = false
+                Toast.makeText(context, "テンプレート「$name」を保存しました", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { showSaveChecklistTemplate = false }
         )
     }
 
