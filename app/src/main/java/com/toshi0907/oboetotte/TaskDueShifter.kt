@@ -60,7 +60,7 @@ object TaskDueShifter {
             newDueAt = target
         )
         if (updatedRows == 0) return@withLock false
-        val updated = current.copy(dueAt = target)
+        val updated = current.copy(dueAt = target, postponeCount = current.postponeCountAfterDueChange(target))
         // 読み込みから更新までの間に編集(オートスヌーズ設定等、期限以外の変更)が挟まった場合に古い
         // スナップショットで通知を登録しないよう、更新後の最新値を読み直してから再登録する。
         val saved = taskDao.getById(current.id) ?: updated

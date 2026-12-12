@@ -64,6 +64,7 @@ GitHub Issueに対応する形で実装を行った場合は、対応内容のPR
 - TaskViewModel: `docs/architecture/task-viewmodel.md`
 - 繰り返しタスク: `docs/architecture/repeat-tasks.md`
 - 期限のリスケ・ワンタップ延期: `docs/architecture/task-reschedule.md`
+- 先送り回数: `docs/architecture/postpone-count.md`
 - 画面構成(MainActivity): `docs/architecture/screen-structure.md`
 - タスク一覧画面(TaskScreen): `docs/architecture/task-list-screen.md`
 - カレンダー表示: `docs/architecture/calendar-view.md`

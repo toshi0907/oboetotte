@@ -375,6 +375,11 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
     /** 期限クイック選択「当日朝/昼/夕/夜」の時刻(0時からの分数)。 */
     val dueTimePresets: StateFlow<Map<DueTimeSlot, Int>> = _dueTimePresets
 
+    private val _postponeHighlightThreshold =
+        MutableStateFlow(PostponeCountSettings.getHighlightThreshold(application))
+    /** 先送り回数を強調表示する閾値(回)。 */
+    val postponeHighlightThreshold: StateFlow<Int> = _postponeHighlightThreshold
+
     private val _cloudBackupEnabled = MutableStateFlow(CloudBackupSettings.isEnabled(application))
     val cloudBackupEnabled: StateFlow<Boolean> = _cloudBackupEnabled
 
@@ -625,6 +630,9 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                     listId = edits.listId,
                     tagIds = TaskTags.format(TaskTags.parse(edits.tagIds).filter { it in existingTagIds }),
                     dueAt = edits.dueAt,
+                    // 未完了のタスクの期限を後ろへずらした場合は先送り回数を増やす。祝日・一時停止期間の自動補正
+                    // (withSkipApplied)による移動は数えないよう、ユーザーが入力した期限で判定する。
+                    postponeCount = base.postponeCountAfterDueChange(edits.dueAt),
                     repeatRule = edits.repeatRule,
                     repeatDaysOfWeek = edits.repeatDaysOfWeek,
                     // 間隔は「完了後に繰り返す」の場合のみ保持し、他のルールへ切り替えたら破棄する。
@@ -1214,6 +1222,13 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
             "設定変更",
             "期限のクイック選択(${slot.label}): ${_dueTimePresets.value[slot]?.let(::formatMinuteOfDay).orEmpty()}"
         )
+    }
+
+    /** 先送り回数を強調表示する閾値を変更する。1〜99回の範囲に丸められる。 */
+    fun setPostponeHighlightThreshold(threshold: Int) {
+        PostponeCountSettings.setHighlightThreshold(appContext, threshold)
+        _postponeHighlightThreshold.value = PostponeCountSettings.getHighlightThreshold(appContext)
+        logOperation("設定変更", "先送り回数の強調表示: ${_postponeHighlightThreshold.value}回以上")
     }
 
     /**

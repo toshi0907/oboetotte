@@ -140,6 +140,7 @@ object BackupManager {
                             put("vibrationPatternId", task.vibrationPatternId ?: JSONObject.NULL)
                             put("completedAt", task.completedAt ?: JSONObject.NULL)
                             put("tagIds", task.tagIds ?: JSONObject.NULL)
+                            put("postponeCount", task.postponeCount)
                         }
                     }
                 )
@@ -425,6 +426,8 @@ object BackupManager {
                 vibrationPatternId = (if (obj.isNull("vibrationPatternId")) null else obj.getLong("vibrationPatternId"))
                     ?.takeIf { it in vibrationPatternIds },
                 // キーの無い旧形式はnull。バックアップに含まれないタグのIDは取り除く。
+                // キーの無い旧形式(nullを含む)は0回。範囲外の値はIntの範囲へ丸める(getIntの桁あふれを避ける)。
+                postponeCount = obj.optLong("postponeCount", 0L).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
                 tagIds = if (obj.isNull("tagIds")) {
                     null
                 } else {
