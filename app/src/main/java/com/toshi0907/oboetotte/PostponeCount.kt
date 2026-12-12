@@ -42,8 +42,9 @@ fun Task.postponeCountAfterDueChange(newDueAt: Long?): Int {
     }
 }
 
-/** 先送り回数の表示「↷N」。0回なら表示しないためnull。 */
-fun Task.postponeCountLabel(): String? = postponeCount.takeIf { it > 0 }?.let { "↷$it" }
+/** 先送り回数の表示「↷N」。0回、または期限が無い(後から期限を外した)場合は表示しないためnull。 */
+fun Task.postponeCountLabel(): String? =
+    postponeCount.takeIf { it > 0 && dueAt != null }?.let { "↷$it" }
 
 /** 先送り回数が強調表示の閾値([threshold]、設定画面で変更)以上か。 */
 fun Task.isPostponeHighlighted(threshold: Int): Boolean = postponeCount > 0 && postponeCount >= threshold

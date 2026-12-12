@@ -622,7 +622,9 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                     null
                 }
             }
-            val (current, updated) = tagMutex.withLock {
+            // 通知・詳細画面からの期限のずらし(TaskDueShifter)と読み込み→全列の書き込みを直列化し、その間に加算された
+            // 先送り回数・期限を古い値で上書きしないようにする(ロックの取得順は常にこの順)。
+            val (current, updated) = TaskDueShifter.mutex.withLock { tagMutex.withLock {
                 val base = taskDao.getById(task.id) ?: return@launch
                 val existingTagIds = taskTagDao.getAll().first().map { it.id }.toSet()
                 val edited = base.copy(
@@ -631,8 +633,14 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                     tagIds = TaskTags.format(TaskTags.parse(edits.tagIds).filter { it in existingTagIds }),
                     dueAt = edits.dueAt,
                     // 未完了のタスクの期限を後ろへずらした場合は先送り回数を増やす。祝日・一時停止期間の自動補正
-                    // (withSkipApplied)による移動は数えないよう、ユーザーが入力した期限で判定する。
-                    postponeCount = base.postponeCountAfterDueChange(edits.dueAt),
+                    // (withSkipApplied)による移動は数えないよう、ユーザーが入力した期限で判定する。期限の欄を
+                    // 変更していない(ダイアログを開いた時点のまま)保存や、不定期の日付の追加・削除に伴う期限の
+                    // 付け替え(予定日の先頭へ揃える)は先送りとみなさない。
+                    postponeCount = if (edits.dueAt != task.dueAt && edits.repeatRule != RepeatRule.CUSTOM_DATES) {
+                        base.postponeCountAfterDueChange(edits.dueAt)
+                    } else {
+                        base.postponeCount
+                    },
                     repeatRule = edits.repeatRule,
                     repeatDaysOfWeek = edits.repeatDaysOfWeek,
                     // 間隔は「完了後に繰り返す」の場合のみ保持し、他のルールへ切り替えたら破棄する。
@@ -675,7 +683,7 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 taskDao.update(edited)
                 base to edited
-            }
+            } }
             if (updated.dueAt != edits.dueAt && updated.dueAt != null) {
                 // 表示中の期限日時通知が残っていると、そのスヌーズで補正前の回の通知が再び出てしまうため消す
                 // (rescheduleTaskと同じ)。

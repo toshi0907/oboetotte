@@ -21,7 +21,8 @@ import kotlinx.coroutines.withContext
  * 呼ばれるため、プロセス全体で1つの[Mutex]により読み込み→書き込みを直列化し、連打による二重加算を防ぐ。
  */
 object TaskDueShifter {
-    private val mutex = Mutex()
+    /** 期限の書き換えを直列化する。編集の保存([TaskViewModel.updateTask])も先送り回数の上書きを防ぐため共有する。 */
+    val mutex = Mutex()
 
     /**
      * [snapshot](ボタンを押した時点の表示上のタスク)の期限を[newDueAt]で計算した値へ変更する。DBの最新値が

@@ -1519,9 +1519,7 @@ fun TaskTreeRow(
                         MaterialTheme.colorScheme.onSurface
                     }
                 )
-                if (task.dueAt != null || task.repeatRule != null || locationLabel(task) != null ||
-                    task.postponeCount > 0
-                ) {
+                if (task.dueAt != null || task.repeatRule != null || locationLabel(task) != null) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         // 先送り回数「↷N」は期限の行の末尾に表示する(期限の色とは別に、閾値以上なら強調)。
                         val dueText = listOfNotNull(

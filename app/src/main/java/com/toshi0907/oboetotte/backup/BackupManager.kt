@@ -425,9 +425,9 @@ object BackupManager {
                 // 参照先のパターンがバックアップに含まれていなければ、パターン未使用として取り込む。
                 vibrationPatternId = (if (obj.isNull("vibrationPatternId")) null else obj.getLong("vibrationPatternId"))
                     ?.takeIf { it in vibrationPatternIds },
-                // キーの無い旧形式はnull。バックアップに含まれないタグのIDは取り除く。
                 // キーの無い旧形式(nullを含む)は0回。範囲外の値はIntの範囲へ丸める(getIntの桁あふれを避ける)。
                 postponeCount = obj.optLong("postponeCount", 0L).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
+                // キーの無い旧形式はnull。バックアップに含まれないタグのIDは取り除く。
                 tagIds = if (obj.isNull("tagIds")) {
                     null
                 } else {

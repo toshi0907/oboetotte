@@ -36,6 +36,7 @@ class PostponeCountTest {
     fun label_hiddenWhenZero() {
         assertNull(task.copy(postponeCount = 0).postponeCountLabel())
         assertEquals("↷2", task.postponeCountLabel())
+        assertNull(task.copy(dueAt = null).postponeCountLabel())
     }
 
     @Test
