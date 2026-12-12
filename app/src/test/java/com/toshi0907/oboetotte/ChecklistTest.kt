@@ -44,4 +44,14 @@ class ChecklistTest {
         assertEquals("[ ] a\n[ ] b", Checklist.resetChecks("[x] a\n[ ] b"))
         assertNull(Checklist.resetChecks(null))
     }
+
+    @Test
+    fun formatTemplateDropsCheckStatesAndBlankItems() {
+        assertEquals(
+            "[ ] 財布\n[ ] 鍵",
+            Checklist.formatTemplate(listOf(ChecklistItem("財布", true), ChecklistItem("  "), ChecklistItem(" 鍵 ")))
+        )
+        assertNull(Checklist.formatTemplate(listOf(ChecklistItem(" "))))
+        assertNull(Checklist.formatTemplate(emptyList()))
+    }
 }

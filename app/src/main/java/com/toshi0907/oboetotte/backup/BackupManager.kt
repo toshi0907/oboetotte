@@ -13,6 +13,7 @@ import com.toshi0907.oboetotte.attachment.copyToWithLimit
 import com.toshi0907.oboetotte.attachment.formatLimitBytes
 import com.toshi0907.oboetotte.attachment.readBytesWithLimit
 import com.toshi0907.oboetotte.data.AppDatabase
+import com.toshi0907.oboetotte.data.ChecklistTemplate
 import com.toshi0907.oboetotte.data.OperationLog
 import com.toshi0907.oboetotte.data.SavedLocation
 import com.toshi0907.oboetotte.data.Task
@@ -76,6 +77,7 @@ object BackupManager {
         // インポート時に取り除かれる)。
         val tags = db.taskTagDao().getAll().first()
         val savedLocations = db.savedLocationDao().getAll().first()
+        val checklistTemplates = db.checklistTemplateDao().getAll().first()
         val attachments = db.taskAttachmentDao().getAll().first()
         val vibrationPatterns = db.vibrationPatternDao().getAll().first()
         val operationLogs = db.operationLogDao().getAll().first()
@@ -152,6 +154,18 @@ object BackupManager {
                             put("latitude", location.latitude)
                             put("longitude", location.longitude)
                             put("radiusMeters", location.radiusMeters)
+                        }
+                    }
+                )
+            )
+            put(
+                "checklistTemplates",
+                JSONArray(
+                    checklistTemplates.map { template ->
+                        JSONObject().apply {
+                            put("id", template.id)
+                            put("name", template.name)
+                            put("items", template.items)
                         }
                     }
                 )
@@ -447,6 +461,27 @@ object BackupManager {
             }
         }
 
+        // チェックリストのテンプレート機能追加前のバックアップにはchecklistTemplatesキーが無い。その場合は
+        // null とし、端末上の既存のテンプレートを消さずに残す(操作ログと同じ扱い)。名前・項目が空になるもの、
+        // 名前が重複するもの(不正・改ざんされたファイル)は取り込まない。
+        val checklistTemplatesJson = json.optJSONArray("checklistTemplates")
+        val checklistTemplates = if (checklistTemplatesJson == null) {
+            null
+        } else {
+            (0 until checklistTemplatesJson.length()).mapNotNull { i ->
+                val obj = checklistTemplatesJson.getJSONObject(i)
+                val name = Checklist.normalizeText(obj.getString("name"))
+                val items = Checklist.formatTemplate(Checklist.parse(obj.getString("items")))
+                if (name.isEmpty() || items == null) {
+                    null
+                } else {
+                    // テンプレートは他のデータから参照されないため、IDは引き継がず採番し直す
+                    // (不正な巨大IDで以降の自動採番ができなくなるのを防ぐ)。
+                    ChecklistTemplate(name = name, items = items)
+                }
+            }.distinctBy { it.name }
+        }
+
         val attachmentsJson = json.optJSONArray("attachments")
         val attachments = if (attachmentsJson == null) {
             emptyList()
@@ -554,6 +589,10 @@ object BackupManager {
                 db.savedLocationDao().insertAll(savedLocations)
                 db.taskAttachmentDao().insertAll(attachments)
                 db.vibrationPatternDao().insertAll(vibrationPatterns)
+                if (checklistTemplates != null) {
+                    db.checklistTemplateDao().deleteAll()
+                    db.checklistTemplateDao().insertAll(checklistTemplates)
+                }
                 if (operationLogs != null) {
                     // バックアップに操作ログが含まれていれば全件置き換える。ログのtaskGroupIdは
                     // 同じバックアップ内のタスクのIDを指しており、タスクも元のIDのまま復元されるため
