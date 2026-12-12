@@ -63,7 +63,12 @@ object ImageCompressor {
             } else {
                 decoded
             }
-            val oriented = applyOrientation(scaled, readOrientation(source))
+            val oriented = try {
+                applyOrientation(scaled, readOrientation(source))
+            } catch (e: Throwable) {
+                scaled.recycle()
+                throw e
+            }
             try {
                 val format = if (hasTransparency(oriented)) Format.PNG else Format.JPEG
                 val out = outputFileFor(format)

@@ -107,7 +107,14 @@ object TaskCompletion {
                 }
             }
             val newId = taskDao.insert(nextTask)
-            val inserted = nextTask.copy(id = newId)
+            // latestを読んでから次回分を挿入するまでの間に編集画面でシリーズの添付保持件数が変更されると、次回分だけ
+            // 古い値になる(保持件数は最も新しいインスタンスの値を使うため変更が無効になる)。シリーズ全体へ反映済みの
+            // 完了分の値を読み直し、食い違っていれば次回分を含むシリーズ全体を揃える。
+            val keepCountNow = taskDao.getById(task.id)?.attachmentKeepCount
+            if (keepCountNow != nextTask.attachmentKeepCount) {
+                taskDao.updateAttachmentKeepCountForGroup(nextTask.attachmentGroupId(), keepCountNow)
+            }
+            val inserted = nextTask.copy(id = newId, attachmentKeepCount = keepCountNow)
             ReminderScheduler.schedule(context, inserted)
             LocationReminderManager.register(context, inserted)
             nextDueAt = inserted.dueAt

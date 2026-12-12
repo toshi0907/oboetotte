@@ -50,8 +50,9 @@ class AttachmentRetentionTest {
     }
 
     @Test
-    fun attachmentsToPrune_usesIdForSameCreatedAt() {
-        val list = listOf(attachment(5, 100), attachment(4, 100))
+    fun attachmentsToPrune_usesIdNotCreatedAt() {
+        // 時計の巻き戻し等で、新しく追加した添付(id大)の追加日時が古い添付より前になっていても残す。
+        val list = listOf(attachment(5, 100), attachment(4, 900))
         assertEquals(listOf(4L), AttachmentRetention.attachmentsToPrune(list, 1).map { it.id })
     }
 

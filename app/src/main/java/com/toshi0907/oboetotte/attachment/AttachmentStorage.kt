@@ -90,7 +90,8 @@ object AttachmentStorage {
                 }
             }
             val mimeType = resolver.getType(uri)
-            if (compressImages) {
+            // 縮小後のファイルを書き出す間は元のファイルも残るため、空き容量の下限を割り込みそうなら縮小しない。
+            if (compressImages && context.filesDir.usableSpace - destination.length() >= MIN_FREE_SPACE_BYTES) {
                 var compressedName: String? = null
                 val format = try {
                     ImageCompressor.compress(destination, mimeType) { format ->

@@ -54,6 +54,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -694,7 +695,8 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 taskDao.update(edited)
                 // 添付ファイルの保持件数はシリーズ単位の設定のため、過去の完了済み分を含む全インスタンスへ反映する。
-                if (edited.attachmentKeepCount != base.attachmentKeepCount) {
+                // (値が変わっていなくても、インスタンス間で食い違っていた場合に揃えるため常に書き込む。)
+                if (edited.repeatRule != null || base.attachmentKeepCount != null) {
                     taskDao.updateAttachmentKeepCountForGroup(edited.attachmentGroupId(), edited.attachmentKeepCount)
                 }
                 base to edited
@@ -869,15 +871,18 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 // 繰り返しシリーズで「最新N件」を選んでいる場合、件数を超えた古い添付をDB行・実体とも削除する。
                 val keepCount = taskDao.getAttachmentKeepCountForGroup(groupId) ?: return@withLock emptyList<TaskAttachment>()
-                AttachmentRetention.attachmentsToPrune(taskAttachmentDao.getForTask(groupId), keepCount).onEach {
-                    taskAttachmentDao.delete(it)
+                val toPrune = AttachmentRetention.attachmentsToPrune(taskAttachmentDao.getForTask(groupId), keepCount)
+                // DB行の削除と実体の削除の間でキャンセルされると参照の無いファイルが残るため、まとめて最後まで行う。
+                withContext(NonCancellable + Dispatchers.IO) {
+                    toPrune.forEach {
+                        taskAttachmentDao.delete(it)
+                        AttachmentStorage.delete(appContext, it.storedFileName)
+                    }
                 }
+                toPrune
             }
             logOperation("添付ファイル追加", "${task.logLabel()} ${copied.fileName}", groupId)
             if (pruned.isNotEmpty()) {
-                withContext(Dispatchers.IO) {
-                    pruned.forEach { AttachmentStorage.delete(appContext, it.storedFileName) }
-                }
                 logOperation(
                     "添付ファイル自動削除",
                     "${task.logLabel()} 保持件数超過: ${pruned.joinToString("、") { it.fileName }}",

@@ -21,11 +21,12 @@ object AttachmentRetention {
 
     /**
      * [attachments](同じシリーズの添付ファイル)のうち、最新[keepCount]件を残して削除すべきものを古い順に返す。
-     * 新旧は追加日時([TaskAttachment.createdAt])、同時刻ならid(採番順)で判定する。
+     * 新旧はid(追加順の採番)で判定する(追加日時[TaskAttachment.createdAt]は端末の時計の巻き戻しや別端末の
+     * バックアップの復元で前後しうるため、追加したばかりの添付を古いと誤判定しないよう使わない)。
      */
     fun attachmentsToPrune(attachments: List<TaskAttachment>, keepCount: Int): List<TaskAttachment> {
         if (keepCount < 0 || attachments.size <= keepCount) return emptyList()
-        val sorted = attachments.sortedWith(compareBy<TaskAttachment>({ it.createdAt }, { it.id }))
+        val sorted = attachments.sortedBy { it.id }
         return sorted.take(sorted.size - keepCount)
     }
 
