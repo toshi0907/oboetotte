@@ -11,6 +11,10 @@ interface OperationLogDao {
     @Insert
     suspend fun insert(log: OperationLog)
 
+    /** バックアップのインポート用。IDは自動採番させる(呼び出し側でid=0にしておく)。 */
+    @Insert
+    suspend fun insertAll(logs: List<OperationLog>)
+
     @Query("SELECT * FROM operation_logs ORDER BY timestamp DESC, id DESC")
     fun getAll(): Flow<List<OperationLog>>
 

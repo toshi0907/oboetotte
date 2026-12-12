@@ -13,11 +13,13 @@ import com.toshi0907.oboetotte.attachment.copyToWithLimit
 import com.toshi0907.oboetotte.attachment.formatLimitBytes
 import com.toshi0907.oboetotte.attachment.readBytesWithLimit
 import com.toshi0907.oboetotte.data.AppDatabase
+import com.toshi0907.oboetotte.data.OperationLog
 import com.toshi0907.oboetotte.data.SavedLocation
 import com.toshi0907.oboetotte.data.Task
 import com.toshi0907.oboetotte.data.TaskAttachment
 import com.toshi0907.oboetotte.data.TaskList
 import com.toshi0907.oboetotte.data.VibrationPattern
+import com.toshi0907.oboetotte.data.attachmentGroupId
 import com.toshi0907.oboetotte.notification.ReminderScheduler
 import com.toshi0907.oboetotte.notification.VibrationPatternPlayer
 import java.io.BufferedInputStream
@@ -30,6 +32,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 
 /**
@@ -69,6 +72,7 @@ object BackupManager {
         val savedLocations = db.savedLocationDao().getAll().first()
         val attachments = db.taskAttachmentDao().getAll().first()
         val vibrationPatterns = db.vibrationPatternDao().getAll().first()
+        val operationLogs = db.operationLogDao().getAll().first()
 
         val json = JSONObject().apply {
             put("version", FORMAT_VERSION)
@@ -161,6 +165,30 @@ object BackupManager {
                     }
                 )
             )
+            put(
+                "operationLogs",
+                JSONArray(
+                    operationLogs.map { log ->
+                        JSONObject().apply {
+                            put("id", log.id)
+                            put("timestamp", log.timestamp)
+                            put("source", log.source)
+                            put("action", log.action)
+                            put("detail", log.detail)
+                            put("taskGroupId", log.taskGroupId ?: JSONObject.NULL)
+                        }
+                    }
+                )
+            )
+        }
+
+        // インポート側の上限(MAX_JSON_BYTES)を超えるバックアップは復元できないため、書き出す前に
+        // 失敗させる(クラウド自動バックアップでも失敗扱いになり、古いバックアップの削除も行われない)。
+        val jsonBytes = json.toString(2).toByteArray(Charsets.UTF_8)
+        if (jsonBytes.size > MAX_JSON_BYTES) {
+            throw SizeLimitExceededException(
+                "バックアップのデータ部分のサイズが上限(${formatLimitBytes(MAX_JSON_BYTES)})を超えています"
+            )
         }
 
         val output = context.contentResolver.openOutputStream(uri)
@@ -168,7 +196,7 @@ object BackupManager {
         output.use { out ->
             ZipOutputStream(out).use { zip ->
                 zip.putNextEntry(ZipEntry(ENTRY_JSON))
-                zip.write(json.toString(2).toByteArray(Charsets.UTF_8))
+                zip.write(jsonBytes)
                 zip.closeEntry()
 
                 attachments.forEach { attachment ->
@@ -395,6 +423,40 @@ object BackupManager {
             }
         }
 
+        // 旧形式のバックアップにはoperationLogsキーが無い。その場合はnullとし、端末の既存ログを残す
+        // (タスクとの紐づけのみ解除する)。キーがあれば既存ログをこの内容で全件置き換える。
+        // 操作ログは復元できなくても困らない履歴のため、不正な要素はインポート全体を失敗させず読み飛ばす。
+        // taskGroupIdは取り込むタスクのいずれかのattachmentGroupIdと一致する場合のみ維持する
+        // (エクスポート前に削除済みのタスクを指すログの紐づけを残すと、インポート後に同じIDで
+        // 新規作成されたタスクの詳細画面に無関係なログが表示されてしまうため)。
+        val taskGroupIds = tasks.map { it.attachmentGroupId() }.toSet()
+        val operationLogsJson = json.optJSONArray("operationLogs")
+        val operationLogs = operationLogsJson?.let { array ->
+            (0 until array.length()).mapNotNull { i ->
+                try {
+                    val obj = array.getJSONObject(i)
+                    // 元のIDは並び順の決定(同時刻のログの前後関係)にのみ使い、DBへは引き継がない
+                    // (自動採番させる)。不正に大きなIDを取り込むとAUTOINCREMENTの採番が尽き、
+                    // 以降の操作ログが記録できなくなるため。
+                    OperationLog(
+                        id = obj.getLong("id"),
+                        timestamp = obj.getLong("timestamp"),
+                        source = obj.getString("source"),
+                        action = obj.getString("action"),
+                        detail = if (obj.isNull("detail")) "" else obj.getString("detail"),
+                        taskGroupId = (if (obj.isNull("taskGroupId")) null else obj.getLong("taskGroupId"))
+                            ?.takeIf { it in taskGroupIds }
+                    )
+                } catch (e: JSONException) {
+                    Log.w(TAG, "不正な操作ログを読み飛ばしました(index=$i)", e)
+                    null
+                }
+            }
+                // 古い順に自動採番させ、表示順(timestamp DESC, id DESC)を元のとおりに保つ。
+                .sortedWith(compareBy({ it.timestamp }, { it.id }))
+                .map { it.copy(id = 0) }
+        }
+
         // 添付ファイルのメタデータ(JSON)と実体(ZIPエントリ)が1対1で対応していることを検証する。
         // 一方にしか無い場合、実体の無い添付やインポートされない孤立ファイルが生まれてしまう。
         val declaredNames = attachments.map { it.storedFileName }
@@ -445,9 +507,19 @@ object BackupManager {
                 db.savedLocationDao().insertAll(savedLocations)
                 db.taskAttachmentDao().insertAll(attachments)
                 db.vibrationPatternDao().insertAll(vibrationPatterns)
-                // 取り込んだタスクは元のIDのまま復元されるため、既存の操作ログのタスクとの紐づけが
-                // 無関係なタスクを指してしまわないよう解除する(ログ自体は設定画面で引き続き見られる)。
-                db.operationLogDao().clearTaskGroupIds()
+                if (operationLogs != null) {
+                    // バックアップに操作ログが含まれていれば全件置き換える。ログのtaskGroupIdは
+                    // 同じバックアップ内のタスクのIDを指しており、タスクも元のIDのまま復元されるため
+                    // 紐づけをそのまま維持できる。保存期間を過ぎたログは、インポート後の操作ログ記録
+                    // (insertAndPurge)で自動的に削除される。
+                    db.operationLogDao().deleteAll()
+                    db.operationLogDao().insertAll(operationLogs)
+                } else {
+                    // 操作ログを含まない旧形式のバックアップでは既存ログを残す。取り込んだタスクは
+                    // 元のIDのまま復元されるため、既存ログのタスクとの紐づけが無関係なタスクを
+                    // 指してしまわないよう解除する(ログ自体は設定画面で引き続き見られる)。
+                    db.operationLogDao().clearTaskGroupIds()
+                }
             }
         } catch (e: Exception) {
             // DB側が失敗した場合は、直前で入れ替えたディレクトリを元に戻す
