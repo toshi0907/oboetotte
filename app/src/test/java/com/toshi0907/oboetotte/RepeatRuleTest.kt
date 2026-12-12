@@ -225,4 +225,25 @@ class RepeatRuleTest {
         assertEquals(false, RepeatRule.supportsSkip("FOO"))
         assertEquals(false, RepeatRule.supportsSkip(null))
     }
+
+    @Test
+    fun isValidPause_limitsLengthAndYears() {
+        assertEquals(true, RepeatRule.isValidPause(date("2026-12-28"), date("2027-01-03")))
+        assertEquals(true, RepeatRule.isValidPause(date("2027-01-01"), date("2028-01-01")))
+        assertEquals(false, RepeatRule.isValidPause(date("2027-01-01"), date("2028-01-02")))
+        assertEquals(false, RepeatRule.isValidPause(date("2027-01-02"), date("2027-01-01")))
+        assertEquals(false, RepeatRule.isValidPause(LocalDate.MAX, LocalDate.MAX))
+    }
+
+    @Test
+    fun skipToValid_dailyWithLongestPause_leavesPause() {
+        val next = RepeatRule.skipToValid(
+            millis("2027-01-01T09:00"),
+            RepeatRule.DAILY,
+            emptySet(),
+            SkipSettings(pauseStart = date("2027-01-01"), pauseEnd = date("2028-01-01")),
+            tokyo
+        )
+        assertEquals(millis("2028-01-02T09:00"), next)
+    }
 }

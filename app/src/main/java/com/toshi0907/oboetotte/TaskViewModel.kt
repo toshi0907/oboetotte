@@ -190,8 +190,26 @@ object RepeatRule {
     // バックアップの破損等による未知のルールでは使わないよう、対象ルールを列挙する。
     private val SKIP_SUPPORTED_RULES = setOf(DAILY, WEEKLY, WEEKLY_DAYS, MONTHLY, AFTER_COMPLETION)
 
-    /** [skipToValid]で飛ばす回数の上限(無限ループ防止の保険。毎日の繰り返しで約13年分)。 */
+    /**
+     * [skipToValid]で飛ばす回数の上限(無限ループ防止の保険)。一時停止期間は[MAX_PAUSE_DAYS]日以内に制限しており、
+     * 祝日と合わせても毎日の繰り返しで十分に抜けられる回数にしている。
+     */
     private const val MAX_SKIP_STEPS = 5_000
+
+    /** 一時停止期間として指定できる最長の日数(両端を含む)。 */
+    const val MAX_PAUSE_DAYS = 366L
+
+    /** 一時停止期間として指定・保存できる年の範囲(バックアップの破損等による極端な日付を拒否する)。 */
+    private val PAUSE_YEAR_RANGE = 2000..2100
+
+    /**
+     * 一時停止期間として有効か。開始<=終了で長さが[MAX_PAUSE_DAYS]日以内、かつ両端が[PAUSE_YEAR_RANGE]内であること。
+     * 長さを制限することで、[skipToValid]が上限回数内に必ず期間を抜けられるようにしている。
+     */
+    fun isValidPause(start: LocalDate, end: LocalDate): Boolean =
+        start <= end &&
+            start.year in PAUSE_YEAR_RANGE && end.year in PAUSE_YEAR_RANGE &&
+            java.time.temporal.ChronoUnit.DAYS.between(start, end) < MAX_PAUSE_DAYS
 
     /** ISO-8601の`yyyy-MM-dd`を解釈する。null・解釈できない値はnull。 */
     fun parseDate(value: String?): LocalDate? =
@@ -235,7 +253,8 @@ data class SkipSettings(
     val pauseStart: LocalDate? = null,
     val pauseEnd: LocalDate? = null
 ) {
-    private val hasPause: Boolean = pauseStart != null && pauseEnd != null && pauseStart <= pauseEnd
+    private val hasPause: Boolean =
+        pauseStart != null && pauseEnd != null && RepeatRule.isValidPause(pauseStart, pauseEnd)
 
     val isEmpty: Boolean get() = holidays.isEmpty() && !hasPause
 
@@ -584,8 +603,8 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                 val start = RepeatRule.parseDate(edits.pauseStartDate)
                 val end = RepeatRule.parseDate(edits.pauseEndDate)
                 // 既に終わった一時停止期間は効果が無く表示が残り続けるだけなので保存しない。
-                if (RepeatRule.supportsSkip(edits.repeatRule) && start != null && end != null && start <= end &&
-                    end >= LocalDate.now()
+                if (start != null && end != null && RepeatRule.supportsSkip(edits.repeatRule) &&
+                    RepeatRule.isValidPause(start, end) && end >= LocalDate.now()
                 ) {
                     start to end
                 } else {
@@ -634,14 +653,20 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                         edited.repeatRule != base.repeatRule ||
                         edited.repeatDaysOfWeek != base.repeatDaysOfWeek ||
                         edited.skipHolidays != base.skipHolidays ||
-                        edited.pauseStartDate != base.pauseStartDate ||
-                        edited.pauseEndDate != base.pauseEndDate
+                        // 一時停止期間は、終了済みの期間を破棄する正規化だけで「変更」とみなさないよう、
+                        // 正規化前の送信値と比較する。
+                        edits.pauseStartDate != base.pauseStartDate ||
+                        edits.pauseEndDate != base.pauseEndDate
                     if (skipRelatedChanged) withSkipApplied(edited) else edited
                 }
                 taskDao.update(edited)
                 base to edited
             }
             if (updated.dueAt != edits.dueAt && updated.dueAt != null) {
+                // 表示中の期限日時通知が残っていると、そのスヌーズで補正前の回の通知が再び出てしまうため消す
+                // (rescheduleTaskと同じ)。
+                NotificationManagerCompat.from(appContext)
+                    .cancel(ReminderScheduler.NOTIFICATION_TAG_DUE, updated.id.toInt())
                 // 期限が祝日・一時停止期間にあたっていたため自動で進めた場合は、その旨を知らせる。
                 Toast.makeText(
                     appContext,

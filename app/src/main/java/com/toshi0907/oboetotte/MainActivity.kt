@@ -3631,6 +3631,17 @@ fun EditTaskDialog(
                             }
                         }
                     }
+                    val pauseStartValue = pauseStart
+                    val pauseEndValue = pauseEnd
+                    if (pauseStartValue != null && pauseEndValue != null &&
+                        !RepeatRule.isValidPause(pauseStartValue, pauseEndValue)
+                    ) {
+                        Text(
+                            text = "一時停止期間は${RepeatRule.MAX_PAUSE_DAYS}日以内で指定してください",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
                     if (skipHolidays || pauseStart != null) {
                         Text(
                             text = "対象の日にあたる回は作成・通知せず、次の回へ進めます。" +
@@ -4006,7 +4017,11 @@ fun EditTaskDialog(
             }
         },
         confirmButton = {
-            val repeatValid = when (repeatRule) {
+            val pauseStartValue = pauseStart
+            val pauseEndValue = pauseEnd
+            val pauseValid = !RepeatRule.supportsSkip(repeatRule) || pauseStartValue == null || pauseEndValue == null ||
+                RepeatRule.isValidPause(pauseStartValue, pauseEndValue)
+            val repeatValid = pauseValid && when (repeatRule) {
                 RepeatRule.WEEKLY_DAYS -> selectedDays.isNotEmpty()
                 RepeatRule.AFTER_COMPLETION -> parseRepeatIntervalDays(repeatIntervalInput) != null
                 RepeatRule.CUSTOM_DATES -> dueAt != null && customDates.isNotEmpty()
@@ -4113,7 +4128,8 @@ fun EditTaskDialog(
         // DatePicker系の日付はUTCの0時(epoch millis)で表現されるため、LocalDateとはUTCで相互変換する。
         val rangeState = rememberDateRangePickerState(
             initialSelectedStartDateMillis = pauseStart?.atStartOfDay(ZoneOffset.UTC)?.toInstant()?.toEpochMilli(),
-            initialSelectedEndDateMillis = pauseEnd?.atStartOfDay(ZoneOffset.UTC)?.toInstant()?.toEpochMilli()
+            initialSelectedEndDateMillis = pauseEnd?.atStartOfDay(ZoneOffset.UTC)?.toInstant()?.toEpochMilli(),
+            yearRange = 2000..2100
         )
         DatePickerDialog(
             onDismissRequest = { showPausePicker = false },
