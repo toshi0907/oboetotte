@@ -721,47 +721,33 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
         return task.copy(dueAt = RepeatRule.skipToValid(dueAt, rule, daysOfWeek, skip))
     }
 
-    // リスケボタンの連打で同じ期限から二重に加算されないよう、読み込み→書き込みを直列化する。
-    private val rescheduleMutex = Mutex()
-
     /**
-     * 期限切れタスクの期限を[option]の分だけ後ろへずらす(時刻は元の期限のまま。詳細は
+     * タスクの期限を[option]の分だけ後ろへずらす(元の期限の日付に加算し、時刻は元の期限のまま。詳細は
      * docs/architecture/task-reschedule.md)。[task]はボタンを押した時点の表示上のスナップショットで、
      * DBの最新値と期限が食い違う(既にリスケ済み・編集済み等)場合や完了済みの場合は何もしない。
      */
     fun rescheduleTask(task: Task, option: RescheduleOption) {
         viewModelScope.launch {
-            rescheduleMutex.withLock {
-                val current = taskDao.getById(task.id) ?: return@withLock
-                if (current.isDone || current.dueAt == null || current.dueAt != task.dueAt) return@withLock
-                val updated = current.rescheduled(option) ?: return@withLock
-                // 読み込み後に完了・編集された場合に古い値で上書きしないよう、条件付きで期限だけを更新する。
-                val updatedRows = taskDao.reschedule(
-                    taskId = current.id,
-                    expectedDueAt = current.dueAt,
-                    expectedRepeatRule = current.repeatRule,
-                    newDueAt = updated.dueAt ?: return@withLock
-                )
-                if (updatedRows == 0) return@withLock
-                // 読み込みから更新までの間に編集(オートスヌーズ設定等、期限以外の変更)が挟まった場合に古い
-                // スナップショットで通知を登録しないよう、更新後の最新値を読み直してから再登録する。
-                val saved = taskDao.getById(current.id) ?: updated
-                ReminderScheduler.schedule(appContext, saved)
-                // 期限を過ぎて表示済みの期限日時通知は、リスケ後は古い内容になるため消去する(位置情報の通知は残す)。
-                NotificationManagerCompat.from(appContext)
-                    .cancel(ReminderScheduler.NOTIFICATION_TAG_DUE, current.id.toInt())
-                val changes = describeTaskChanges(
-                    before = current,
-                    after = updated,
-                    listNames = emptyMap(),
-                    patternNames = emptyMap()
-                )
-                logOperation(
-                    "リスケ(${option.label})",
-                    "${current.logLabel()} ${changes.joinToString("、")}",
-                    current.attachmentGroupId()
-                )
-                refreshTaskWidget(appContext)
+            TaskDueShifter.shift(appContext, task, OperationLogSource.APP, "リスケ(${option.label})") { current ->
+                current.rescheduled(option)?.dueAt
+            }
+        }
+    }
+
+    /**
+     * タスクの期限を[option](「今夜」「明日の朝」)の時刻へ移す(タップ時点の現在日時が基準。時刻は
+     * 設定画面「期限のクイック選択」の値)。延期先が現在の期限以前になる場合は何もしない。その他の条件は
+     * [rescheduleTask]と同じ。
+     */
+    fun postponeTask(task: Task, option: PostponeOption) {
+        viewModelScope.launch {
+            val minutesOfDay = DueTimePresetSettings.getAll(appContext)
+            val shifted = TaskDueShifter.shift(appContext, task, OperationLogSource.APP, "延期(${option.label})") { current ->
+                option.targetAt(System.currentTimeMillis(), minutesOfDay, current.dueAt)
+            }
+            if (!shifted) {
+                // 押した時点で夜の時刻を過ぎていた・期限が変更済み等(通知のスヌーズ画面と同じ文言で知らせる)。
+                Toast.makeText(appContext, "期限を延期できませんでした", Toast.LENGTH_SHORT).show()
             }
         }
     }

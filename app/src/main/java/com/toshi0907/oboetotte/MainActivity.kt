@@ -450,6 +450,7 @@ class MainActivity : ComponentActivity() {
                                 onToggleDone = taskViewModel::toggleDone,
                                 onUpdateTask = taskViewModel::updateTask,
                                 onRescheduleTask = taskViewModel::rescheduleTask,
+                                onPostponeTask = taskViewModel::postponeTask,
                                 onDeleteTask = taskViewModel::deleteTask,
                                 onAddSubtask = taskViewModel::addSubtask,
                                 onToggleChecklistItem = taskViewModel::toggleChecklistItem,
@@ -809,6 +810,7 @@ fun TaskScreen(
     onAddSubtask: (Task, String) -> Unit,
     onToggleChecklistItem: (Task, Int, String) -> Unit = { _, _, _ -> },
     onRescheduleTask: (Task, RescheduleOption) -> Unit = { _, _ -> },
+    onPostponeTask: (Task, PostponeOption) -> Unit = { _, _ -> },
     savedLocations: List<SavedLocation> = emptyList(),
     vibrationPatterns: List<VibrationPattern> = emptyList(),
     allAttachments: List<TaskAttachment> = emptyList(),
@@ -1088,6 +1090,7 @@ fun TaskScreen(
                 onAddSubtask = onAddSubtask,
                 onToggleChecklistItem = onToggleChecklistItem,
                 onRescheduleTask = onRescheduleTask,
+                onPostponeTask = onPostponeTask,
                 onAddAttachment = onAddAttachment,
                 onDeleteAttachment = onDeleteAttachment,
                 onDismiss = { viewingTask = null }
@@ -1593,19 +1596,22 @@ fun TaskDetailDialog(
     onAddSubtask: (Task, String) -> Unit,
     onToggleChecklistItem: (Task, Int, String) -> Unit = { _, _, _ -> },
     onRescheduleTask: (Task, RescheduleOption) -> Unit = { _, _ -> },
+    onPostponeTask: (Task, PostponeOption) -> Unit = { _, _ -> },
     onAddAttachment: (Task, Uri) -> Unit = { _, _ -> },
     onDeleteAttachment: (TaskAttachment) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val current = allTasks.find { it.id == task.id } ?: task
-    // リスケボタンの表示判定([Task.isOverdue])の基準時刻。開いたまま期限を過ぎた場合にも表示されるよう1分おきに更新する。
+    // 延期ボタンの有効判定の基準時刻。開いたまま設定の夜の時刻を過ぎた場合にも「今夜」が無効化されるよう1分おきに更新する。
     val nowMillis by produceState(initialValue = System.currentTimeMillis()) {
         while (true) {
             delay(60_000L)
             value = System.currentTimeMillis()
         }
     }
+    // 延期ボタンの時刻(設定画面「期限のクイック選択」)。ダイアログを開いた時点で読み込む(EditTaskDialogと同じ)。
+    val dueTimePresets = remember { DueTimePresetSettings.getAll(context) }
     var editing by remember(task.id) { mutableStateOf(false) }
     var nestedViewTask by remember { mutableStateOf<Task?>(null) }
     // 操作ログは初期状態では折りたたみ、見出しのタップで展開する。
@@ -1669,8 +1675,24 @@ fun TaskDetailDialog(
                     )
                 }
                 Text(text = current.dueAt?.let { formatDueAt(it) } ?: "期限なし")
-                // 期限切れの場合のみ、元の期限の日付を後ろへずらすリスケボタンを表示する(時刻は元のまま。不定期は対象外)。
-                if (current.isOverdue(nowMillis) && current.canReschedule()) {
+                // 未完了で期限のあるタスク(不定期以外)には、期限切れかどうかに関わらずワンタップ延期
+                // (「今夜」「明日の朝」、タップ時点基準)と、元の期限の日付を後ろへずらすリスケボタン
+                // (時刻は元のまま)を表示する(docs/architecture/task-reschedule.md)。
+                if (!current.isDone && current.canReschedule()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        PostponeOption.entries.forEach { option ->
+                            OutlinedButton(
+                                onClick = { onPostponeTask(current, option) },
+                                // 「今夜」は設定の夜の時刻を過ぎたら、また延期先が現在の期限以前(前倒し)になる
+                                // 場合は選べない(nowMillisは1分おきに更新)。
+                                enabled = option.targetAt(nowMillis, dueTimePresets, current.dueAt) != null,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(text = option.label, maxLines = 1)
+                            }
+                        }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         RescheduleOption.entries.forEach { option ->
                             OutlinedButton(
@@ -1831,6 +1853,7 @@ fun TaskDetailDialog(
             onAddSubtask = onAddSubtask,
             onToggleChecklistItem = onToggleChecklistItem,
             onRescheduleTask = onRescheduleTask,
+            onPostponeTask = onPostponeTask,
             onAddAttachment = onAddAttachment,
             onDeleteAttachment = onDeleteAttachment,
             onDismiss = { nestedViewTask = null }
