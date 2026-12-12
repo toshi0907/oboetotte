@@ -70,8 +70,11 @@ object BackupManager {
     suspend fun export(context: Context, uri: Uri) = withContext(Dispatchers.IO) {
         val db = AppDatabase.getInstance(context)
         val lists = db.taskListDao().getAll().first()
-        val tags = db.taskTagDao().getAll().first()
         val tasks = db.taskDao().getAll().first()
+        // タグはタスクより後に読む。読み込みの合間に作成・付与されたタグがあっても、先に読んだタスクには
+        // 含まれないため「定義の無いタグへの参照」がバックアップに入らない(合間に削除されたタグへの参照は
+        // インポート時に取り除かれる)。
+        val tags = db.taskTagDao().getAll().first()
         val savedLocations = db.savedLocationDao().getAll().first()
         val attachments = db.taskAttachmentDao().getAll().first()
         val vibrationPatterns = db.vibrationPatternDao().getAll().first()

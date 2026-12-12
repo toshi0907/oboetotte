@@ -44,7 +44,8 @@ object TaskCompletion {
         if (updatedRows == 0) return
         // チェックリストは詳細画面から別のコルーチンで更新されるため、渡されたスナップショットではなく
         // DBの最新値を次回分へ引き継ぐ(他の項目は従来どおりスナップショットを使う)。
-        val latestChecklist = (taskDao.getById(task.id) ?: task).checklist
+        val latest = taskDao.getById(task.id) ?: task
+        val latestChecklist = latest.checklist
         ReminderScheduler.cancel(context, task.id)
         LocationReminderManager.unregister(context, task.id)
 
@@ -73,6 +74,8 @@ object TaskCompletion {
                 dueAt = computedNextDueAt,
                 // チェックリストの項目は引き継ぎ、チェックはすべて外す。
                 checklist = Checklist.resetChecks(latestChecklist),
+                // タグも同様に、詳細画面以外(タグ削除等)で更新されている可能性があるためDBの最新値を引き継ぐ。
+                tagIds = latest.tagIds,
                 // 不定期の日付は、次回の期限より前(消化済み)の分を除いて引き継ぐ。
                 repeatDates = if (rule == RepeatRule.CUSTOM_DATES) {
                     val nextDate = Instant.ofEpochMilli(computedNextDueAt).atZone(ZoneId.systemDefault()).toLocalDate()

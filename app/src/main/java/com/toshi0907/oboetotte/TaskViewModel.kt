@@ -401,14 +401,18 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
     fun addTask(title: String, onAdded: (Task) -> Unit = {}) {
         val trimmed = title.trim()
         if (trimmed.isEmpty()) return
+        // 追加操作の時点で選択していたリスト・タグを使う(登録待ちの間にドロワーで選び直されても変わらないよう、
+        // コルーチンの起動前に読み取る)。
+        val selectedListId = _selectedListId.value
+        val selectedTagId = _selectedTagId.value
         viewModelScope.launch {
             // 「リスト未登録」フィルタ選択中の追加は、実在しないリストID(UNASSIGNED_LIST_ID)
             // ではなくlistId = nullとして登録する。
-            val listId = _selectedListId.value.takeUnless { it == UNASSIGNED_LIST_ID }
+            val listId = selectedListId.takeUnless { it == UNASSIGNED_LIST_ID }
             val inserted = tagMutex.withLock {
                 // タグも同様に、絞り込み中のタグ(「タグなし」以外。削除済みのものは除く)を付与して登録する。
                 val existingTagIds = taskTagDao.getAll().first().map { it.id }.toSet()
-                val tagIds = _selectedTagId.value
+                val tagIds = selectedTagId
                     ?.takeIf { it in existingTagIds }
                     ?.let { TaskTags.format(listOf(it)) }
                 val newTask = Task(

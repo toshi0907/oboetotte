@@ -2614,7 +2614,11 @@ private fun <T> ManageNamedItemsDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // 項目が多くても末尾の追加欄まで届くよう、本文をスクロール可能にする。
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 items.forEach { item ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
