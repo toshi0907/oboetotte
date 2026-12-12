@@ -40,12 +40,16 @@ import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import com.toshi0907.oboetotte.MainActivity
 import com.toshi0907.oboetotte.TaskDisplayFilter
+import com.toshi0907.oboetotte.TaskViewModel
 import com.toshi0907.oboetotte.data.AppDatabase
 import com.toshi0907.oboetotte.data.Task
+import com.toshi0907.oboetotte.data.TaskTag
+import com.toshi0907.oboetotte.data.titleWithTags
 import com.toshi0907.oboetotte.formatDueAt
 import com.toshi0907.oboetotte.isDueToday
 import com.toshi0907.oboetotte.isOverdue
 import com.toshi0907.oboetotte.matches
+import com.toshi0907.oboetotte.matchesTagFilter
 import com.toshi0907.oboetotte.ui.theme.Green40
 import com.toshi0907.oboetotte.ui.theme.Green80
 import com.toshi0907.oboetotte.ui.theme.Purple40
@@ -90,8 +94,11 @@ class TaskWidget : GlanceAppWidget() {
 
     /** ウィジェットの表示内容を組み立てる。詳細はクラスのKDocを参照。 */
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val tasks = AppDatabase.getInstance(context).taskDao().getAll().first()
+        val db = AppDatabase.getInstance(context)
+        val tasks = db.taskDao().getAll().first()
             .filter { it.parentTaskId == null && !it.isDone }
+        // タイトル先頭のタグ名表示用(メイン画面と同じ`[太郎] タイトル`の形式)。
+        val tags = db.taskTagDao().getAll().first()
         val isDarkTheme = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
 
@@ -110,15 +117,24 @@ class TaskWidget : GlanceAppWidget() {
                 UNASSIGNED_LIST_VALUE -> tasks.filter { it.listId == null }
                 else -> tasks.filter { it.listId == listFilter.toLongOrNull() }
             }
+            // タグの絞り込み(リストの絞り込みとAND)。判定はメイン画面と共通のmatchesTagFilterを使う。
+            val tagFilteredTasks = when (val tagFilter = prefs[TAG_FILTER_KEY]) {
+                null, ALL_TAGS_VALUE -> listFilteredTasks
+                UNASSIGNED_TAG_VALUE -> listFilteredTasks.filter { it.matchesTagFilter(TaskViewModel.UNASSIGNED_TAG_ID) }
+                // 解釈できない値(破損等)は、存在しないタグを選んだ場合と同じく何も表示しない。
+                else -> listFilteredTasks.filter { task ->
+                    tagFilter.toLongOrNull()?.let { task.matchesTagFilter(it) } ?: false
+                }
+            }
 
             val activeDisplayFilters = (prefs[DISPLAY_FILTER_KEY] ?: emptySet())
                 .mapNotNull { name -> TaskDisplayFilter.entries.find { it.name == name } }
                 .toSet()
             val nowMillis = System.currentTimeMillis()
             val filteredTasks = if (activeDisplayFilters.isEmpty()) {
-                listFilteredTasks
+                tagFilteredTasks
             } else {
-                listFilteredTasks.filter { task ->
+                tagFilteredTasks.filter { task ->
                     activeDisplayFilters.any { filter -> filter.matches(task, nowMillis) }
                 }
             }
@@ -153,7 +169,7 @@ class TaskWidget : GlanceAppWidget() {
                     Text(text = "未完了タスクはありません", style = textStyle)
                 } else {
                     LazyColumn(modifier = GlanceModifier.fillMaxSize()) {
-                        items(filteredTasks, itemId = { it.widgetItemId(nowMillis) }) { task ->
+                        items(filteredTasks, itemId = { it.widgetItemId(nowMillis, tags) }) { task ->
                             Column(
                                 modifier = GlanceModifier
                                     .fillMaxWidth()
@@ -161,7 +177,11 @@ class TaskWidget : GlanceAppWidget() {
                                     // タップでアプリを開き、そのタスクの詳細ダイアログを表示する。
                                     .clickable(actionStartActivity(MainActivity.openTaskIntent(context, task.id)))
                             ) {
-                                Text(text = task.title, style = textStyle, modifier = GlanceModifier.fillMaxWidth())
+                                Text(
+                                    text = task.titleWithTags(tags),
+                                    style = textStyle,
+                                    modifier = GlanceModifier.fillMaxWidth()
+                                )
                                 val url = task.url?.takeIf { it.isNotBlank() }
                                 val dueAt = task.dueAt
                                 if (dueAt != null) {
@@ -230,6 +250,18 @@ class TaskWidget : GlanceAppWidget() {
         const val UNASSIGNED_LIST_VALUE = "UNASSIGNED"
 
         /**
+         * 表示するタグの絞り込みを保存するPreferencesキー。値は[ALL_TAGS_VALUE]・[UNASSIGNED_TAG_VALUE]、
+         * またはタグのIDを文字列化したものを取る。キー未設定(`null`)は[ALL_TAGS_VALUE]と同じ扱い。
+         */
+        val TAG_FILTER_KEY = stringPreferencesKey("tag_filter")
+
+        /** [TAG_FILTER_KEY]で「すべて」を表す値。 */
+        const val ALL_TAGS_VALUE = "ALL"
+
+        /** [TAG_FILTER_KEY]で「タグなし」(タグが1つも付いていないタスクのみ)を表す値。 */
+        const val UNASSIGNED_TAG_VALUE = "UNASSIGNED"
+
+        /**
          * 表示フィルタ([TaskDisplayFilter])の絞り込みを保存するPreferencesキー。値は選択中の
          * [TaskDisplayFilter.name]の集合。空集合・キー未設定はメイン画面と同じく「絞り込みなし
          * (すべて表示)」を意味する。複数選択時はメイン画面と同じくOR判定。
@@ -246,7 +278,7 @@ class TaskWidget : GlanceAppWidget() {
 }
 
 /**
- * [LazyColumn]の`itemId`に使う、タスクIDと表示内容(タイトル・期限・URL・期限の色分け状態)を
+ * [LazyColumn]の`itemId`に使う、タスクIDと表示内容(タグ名付きのタイトル・期限・URL・期限の色分け状態)を
  * 組み合わせた複合キー。Jetpack Glanceの`LazyColumn`には、`itemId`が変わらないまま一部フィールドだけを
  * 更新した場合に再描画が反映されないという既知の不具合がある(Google Issue Tracker #240300611)。タスクIDのみを
  * `itemId`にすると、タイトル変更では新しいitemとして再描画される一方、期限のみの変更では同じ
@@ -257,8 +289,9 @@ class TaskWidget : GlanceAppWidget() {
  * それらもハッシュに含め、期限切れ・当日期限への切り替わり時にも同じ不具合で再描画が反映されない
  * ことがないようにする。
  */
-private fun Task.widgetItemId(nowMillis: Long): Long {
-    val contentHash = ((title.hashCode() * 31 + (dueAt?.hashCode() ?: 0)) * 31 + (url?.hashCode() ?: 0)) * 31 +
+private fun Task.widgetItemId(nowMillis: Long, tags: List<TaskTag>): Long {
+    // タイトルはタグ名を付けた表示上の文字列でハッシュを取り、タグの付け替え・タグ名の変更も反映させる。
+    val contentHash = ((titleWithTags(tags).hashCode() * 31 + (dueAt?.hashCode() ?: 0)) * 31 + (url?.hashCode() ?: 0)) * 31 +
         (isOverdue(nowMillis).hashCode() * 31 + isDueToday(nowMillis).hashCode())
     return (id shl 32) or (contentHash.toLong() and 0xFFFFFFFFL)
 }

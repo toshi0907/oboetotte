@@ -43,7 +43,10 @@ data class Task(
     // 完了日時(epoch millis)。完了状態にした時点で記録し、未完了に戻すとnullに戻す。完了から一定期間
     // 経過したタスクの自動削除(CompletedTaskCleanup)の判定に使う。
     // 詳細はdocs/architecture/completed-task-cleanup.md。
-    val completedAt: Long? = null
+    val completedAt: Long? = null,
+    // タグ(TaskTag.id)をカンマ区切り・昇順で保持する(TaskTagsで相互変換)。タグが無ければnull。
+    // 詳細はdocs/architecture/task-tags.md。
+    val tagIds: String? = null
 )
 
 /**

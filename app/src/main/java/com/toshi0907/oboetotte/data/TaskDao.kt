@@ -67,6 +67,9 @@ interface TaskDao {
     )
     suspend fun reschedule(taskId: Long, expectedDueAt: Long, expectedRepeatRule: String?, newDueAt: Long): Int
 
+    @Query("UPDATE tasks SET tagIds = :tagIds WHERE id = :taskId")
+    suspend fun setTagIds(taskId: Long, tagIds: String?)
+
     @Query("UPDATE tasks SET listId = NULL WHERE listId = :listId")
     suspend fun clearListId(listId: Long)
 

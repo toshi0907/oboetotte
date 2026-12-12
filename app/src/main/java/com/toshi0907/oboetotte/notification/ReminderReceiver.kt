@@ -18,9 +18,11 @@ import com.toshi0907.oboetotte.TaskCompletion
 import com.toshi0907.oboetotte.data.AppDatabase
 import com.toshi0907.oboetotte.data.NotificationLog
 import com.toshi0907.oboetotte.data.VibrationPattern
+import com.toshi0907.oboetotte.data.titleWithTags
 import com.toshi0907.oboetotte.oplog.OperationLogSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 class ReminderReceiver : BroadcastReceiver() {
@@ -47,7 +49,8 @@ class ReminderReceiver : BroadcastReceiver() {
                     val posted = showNotification(
                         context,
                         taskId,
-                        task.title,
+                        // 先頭にタグ名を付ける(例: `[太郎] 買い物`)。
+                        task.titleWithTags(db.taskTagDao().getAll().first()),
                         showTaskActions = !task.notifyOnlyMode,
                         url = task.url,
                         dueAt = task.dueAt,

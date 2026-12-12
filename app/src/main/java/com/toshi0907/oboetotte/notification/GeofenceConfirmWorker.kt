@@ -9,7 +9,9 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.toshi0907.oboetotte.data.AppDatabase
 import com.toshi0907.oboetotte.data.NotificationLog
+import com.toshi0907.oboetotte.data.titleWithTags
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.first
 
 /**
  * [LocationTrackingService]が検知したENTER/EXITの遷移を受けてすぐに通知するのではなく、[DEBOUNCE_DELAY_MINUTES]分
@@ -46,7 +48,8 @@ class GeofenceConfirmWorker(
         val posted = LocationReminderNotifier.showNotification(
             applicationContext,
             taskId,
-            task.title,
+            // 先頭にタグ名を付ける(例: `[太郎] 買い物`)。
+            task.titleWithTags(db.taskTagDao().getAll().first()),
             task.url,
             vibrationPattern
         )

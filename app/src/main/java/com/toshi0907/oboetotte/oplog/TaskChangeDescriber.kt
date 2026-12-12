@@ -2,6 +2,7 @@ package com.toshi0907.oboetotte.oplog
 
 import com.toshi0907.oboetotte.Checklist
 import com.toshi0907.oboetotte.data.Task
+import com.toshi0907.oboetotte.data.TaskTags
 import com.toshi0907.oboetotte.formatDueAt
 import com.toshi0907.oboetotte.locationLabel
 import com.toshi0907.oboetotte.notification.ReminderScheduler
@@ -13,13 +14,14 @@ private const val MAX_TEXT_LENGTH = 30
 /**
  * タスク編集の操作ログ用に、[before]から[after]への変更内容を「項目: 変更前 → 変更後」の形式で
  * 列挙する。[listNames]/[patternNames]はリスト・バイブレーションパターンのIDから名前を引くための
- * もの(見つからない場合はIDを表示する)。変更が無い場合は空のリストを返す。
+ * もの(見つからない場合はIDを表示する)。[tagNames]も同様にタグのIDから名前を引くためのもの。変更が無い場合は空のリストを返す。
  */
 fun describeTaskChanges(
     before: Task,
     after: Task,
     listNames: Map<Long, String>,
-    patternNames: Map<Long, String>
+    patternNames: Map<Long, String>,
+    tagNames: Map<Long, String> = emptyMap()
 ): List<String> {
     val changes = mutableListOf<String>()
     fun add(label: String, old: String?, new: String?) {
@@ -51,6 +53,7 @@ fun describeTaskChanges(
     }
     addText("タイトル", before.title, after.title)
     addRef("リスト", before.listId, after.listId, listNames)
+    addTags(before.tagIds, after.tagIds, tagNames, changes)
     add("期限", before.dueAt?.let(::formatDueAt), after.dueAt?.let(::formatDueAt))
     add("繰り返し", repeatRuleLabel(before), repeatRuleLabel(after))
     val beforeLocation = locationLabel(before)
@@ -71,6 +74,16 @@ fun describeTaskChanges(
     add("通知のみ", onOffText(before.notifyOnlyMode), onOffText(after.notifyOnlyMode))
     addRef("バイブレーション", before.vibrationPatternId, after.vibrationPatternId, patternNames)
     return changes
+}
+
+/** タグの変更(IDの集合で比較)を「タグ: 太郎 → 太郎、花子」の形式で[changes]に追加する。 */
+private fun addTags(oldValue: String?, newValue: String?, names: Map<Long, String>, changes: MutableList<String>) {
+    val oldIds = TaskTags.parse(oldValue)
+    val newIds = TaskTags.parse(newValue)
+    if (oldIds == newIds) return
+    fun label(ids: List<Long>): String =
+        if (ids.isEmpty()) NONE_LABEL else ids.joinToString("、") { names[it] ?: "ID $it" }
+    changes.add("タグ: ${label(oldIds)} → ${label(newIds)}")
 }
 
 private fun autoSnoozeText(task: Task): String? {

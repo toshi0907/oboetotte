@@ -81,6 +81,7 @@ GitHub Issueに対応する形で実装を行った場合は、対応内容のPR
 - 通知時のバイブレーションパターン: `docs/architecture/vibration-patterns.md`
 - タスクのURL・メモ: `docs/architecture/task-url-memo.md`
 - タスクのチェックリスト: `docs/architecture/task-checklist.md`
+- タグ(人・担当ごとの分類): `docs/architecture/task-tags.md`
 - タスクへのファイル添付: `docs/architecture/task-attachments.md`
 - ローカルバックアップ(エクスポート/インポート): `docs/architecture/local-backup.md`
 - クラウド自動バックアップ: `docs/architecture/cloud-backup.md`

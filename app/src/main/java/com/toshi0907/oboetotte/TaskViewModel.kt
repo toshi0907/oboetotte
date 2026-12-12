@@ -25,6 +25,8 @@ import com.toshi0907.oboetotte.data.SavedLocation
 import com.toshi0907.oboetotte.data.Task
 import com.toshi0907.oboetotte.data.TaskAttachment
 import com.toshi0907.oboetotte.data.TaskList
+import com.toshi0907.oboetotte.data.TaskTag
+import com.toshi0907.oboetotte.data.TaskTags
 import com.toshi0907.oboetotte.data.VibrationPattern
 import com.toshi0907.oboetotte.data.attachmentGroupId
 import com.toshi0907.oboetotte.notification.LocationReminderManager
@@ -183,6 +185,7 @@ object RepeatRule {
 data class TaskEdits(
     val title: String,
     val listId: Long?,
+    val tagIds: String?,
     val dueAt: Long?,
     val repeatRule: String?,
     val repeatDaysOfWeek: String?,
@@ -212,8 +215,12 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
     private val locationUpdateLogDao = AppDatabase.getInstance(application).locationUpdateLogDao()
     private val vibrationPatternDao = AppDatabase.getInstance(application).vibrationPatternDao()
     private val operationLogDao = AppDatabase.getInstance(application).operationLogDao()
+    private val taskTagDao = AppDatabase.getInstance(application).taskTagDao()
 
     val lists: StateFlow<List<TaskList>> = taskListDao.getAll()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val tags: StateFlow<List<TaskTag>> = taskTagDao.getAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val savedLocations: StateFlow<List<SavedLocation>> = savedLocationDao.getAll()
@@ -337,6 +344,10 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
     private val _selectedListId = MutableStateFlow<Long?>(null)
     val selectedListId: StateFlow<Long?> = _selectedListId
 
+    private val _selectedTagId = MutableStateFlow<Long?>(null)
+    /** タグの絞り込み。`null`は「すべて」、[UNASSIGNED_TAG_ID]は「タグなし」。 */
+    val selectedTagId: StateFlow<Long?> = _selectedTagId
+
     private val _showCompleted = MutableStateFlow(false)
     val showCompleted: StateFlow<Boolean> = _showCompleted
 
@@ -352,14 +363,21 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
     val tasks: StateFlow<List<Task>> = combine(
         allTasks,
         _selectedListId,
+        _selectedTagId,
         _showCompleted
-    ) { tasks, listId, showCompleted ->
-        val byList = tasks.filter { it.parentTaskId == null && it.matchesListFilter(listId) }
+    ) { tasks, listId, tagId, showCompleted ->
+        val byList = tasks.filter {
+            it.parentTaskId == null && it.matchesListFilter(listId) && it.matchesTagFilter(tagId)
+        }
         if (showCompleted) byList else byList.filter { !it.isDone }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     fun selectList(listId: Long?) {
         _selectedListId.value = listId
+    }
+
+    fun selectTag(tagId: Long?) {
+        _selectedTagId.value = tagId
     }
 
     fun setShowCompleted(show: Boolean) {
@@ -377,9 +395,14 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
             // 「リスト未登録」フィルタ選択中の追加は、実在しないリストID(UNASSIGNED_LIST_ID)
             // ではなくlistId = nullとして登録する。
             val listId = _selectedListId.value.takeUnless { it == UNASSIGNED_LIST_ID }
+            // タグも同様に、絞り込み中のタグ(「タグなし」以外)を付与して登録する。
+            val tagIds = _selectedTagId.value
+                ?.takeUnless { it == UNASSIGNED_TAG_ID }
+                ?.let { TaskTags.format(listOf(it)) }
             val newTask = Task(
                 title = trimmed,
                 listId = listId,
+                tagIds = tagIds,
                 dueAt = System.currentTimeMillis() + DEFAULT_DUE_DELAY_MILLIS
             )
             val id = taskDao.insert(newTask)
@@ -419,9 +442,12 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
             // が生成した次回分と合わせてアクティブなインスタンスが重複してしまう)。タスクが
             // 既に削除されていた場合(current == null)も何もせず終了する。
             val current = taskDao.getById(task.id) ?: return@launch
+            // 編集ダイアログを開いている間に削除されたタグは付与しない。
+            val existingTagIds = taskTagDao.getAll().first().map { it.id }.toSet()
             val updated = current.copy(
                 title = trimmed,
                 listId = edits.listId,
+                tagIds = TaskTags.format(TaskTags.parse(edits.tagIds).filter { it in existingTagIds }),
                 dueAt = edits.dueAt,
                 repeatRule = edits.repeatRule,
                 repeatDaysOfWeek = edits.repeatDaysOfWeek,
@@ -460,6 +486,11 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                 },
                 patternNames = if (current.vibrationPatternId != updated.vibrationPatternId) {
                     vibrationPatternDao.getAll().first().associate { it.id to it.name }
+                } else {
+                    emptyMap()
+                },
+                tagNames = if (TaskTags.parse(current.tagIds) != TaskTags.parse(updated.tagIds)) {
+                    taskTagDao.getAll().first().associate { it.id to it.name }
                 } else {
                     emptyMap()
                 }
@@ -648,6 +679,50 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                 _selectedListId.value = null
             }
             logOperation("リスト削除", "「${list.name}」")
+        }
+    }
+
+    fun addTag(name: String) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            taskTagDao.insert(TaskTag(name = trimmed))
+            logOperation("タグ追加", "「$trimmed」")
+        }
+    }
+
+    fun renameTag(tag: TaskTag, newName: String) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            taskTagDao.update(tag.copy(name = trimmed))
+            logOperation("タグ名変更", "「${tag.name}」→「$trimmed」")
+            // タイトル先頭のタグ名表示をウィジェットにも反映する。
+            refreshTaskWidget(appContext)
+        }
+    }
+
+    // タグ削除時の各タスクからのID除去(読み込み→書き込み)が、連続した削除操作同士で交錯して
+    // 一方の除去が古い値で上書きされないよう直列化する。
+    private val tagDeletionMutex = Mutex()
+
+    fun deleteTag(tag: TaskTag) {
+        viewModelScope.launch {
+            tagDeletionMutex.withLock {
+                // 削除したタグを各タスクのtagIdsから取り除く(タグID以外の列は更新しない)。
+                taskDao.getAll().first()
+                    .filter { tag.id in TaskTags.parse(it.tagIds) }
+                    .forEach { task ->
+                        val current = taskDao.getById(task.id) ?: return@forEach
+                        taskDao.setTagIds(current.id, TaskTags.format(TaskTags.parse(current.tagIds) - tag.id))
+                    }
+                taskTagDao.delete(tag)
+            }
+            if (_selectedTagId.value == tag.id) {
+                _selectedTagId.value = null
+            }
+            logOperation("タグ削除", "「${tag.name}」")
+            refreshTaskWidget(appContext)
         }
     }
 
@@ -877,6 +952,12 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
         const val UNASSIGNED_LIST_ID = -1L
 
         /**
+         * [selectedTagId]に渡すと「タグなし」(タグが1つも付いていないタスクのみ)を表す特別な値。
+         * [UNASSIGNED_LIST_ID]と同じ考え方で、`null`は「すべて」を表す。
+         */
+        const val UNASSIGNED_TAG_ID = -1L
+
+        /**
          * タスク・サブタスク登録時にデフォルトで設定する期限までの猶予(1時間)。
          * [com.toshi0907.oboetotte.share.ShareReceiverActivity]も共有によるタスク追加時に
          * 同じデフォルト値を使うため公開している。
@@ -919,4 +1000,14 @@ fun Task.matchesListFilter(listId: Long?): Boolean = when (listId) {
     null -> true
     TaskViewModel.UNASSIGNED_LIST_ID -> this.listId == null
     else -> this.listId == listId
+}
+
+/**
+ * [task]がタグの絞り込み([tagId]。`null`は「すべて」、[TaskViewModel.UNASSIGNED_TAG_ID]は「タグなし」)に
+ * 合致するか。メイン画面の一覧・カレンダー表示・ホーム画面ウィジェットから共通で使う。
+ */
+fun Task.matchesTagFilter(tagId: Long?): Boolean = when (tagId) {
+    null -> true
+    TaskViewModel.UNASSIGNED_TAG_ID -> TaskTags.parse(tagIds).isEmpty()
+    else -> tagId in TaskTags.parse(tagIds)
 }

@@ -80,6 +80,7 @@ import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
@@ -135,6 +136,9 @@ import com.toshi0907.oboetotte.data.SavedLocation
 import com.toshi0907.oboetotte.data.Task
 import com.toshi0907.oboetotte.data.TaskAttachment
 import com.toshi0907.oboetotte.data.TaskList
+import com.toshi0907.oboetotte.data.TaskTag
+import com.toshi0907.oboetotte.data.TaskTags
+import com.toshi0907.oboetotte.data.titleWithTags
 import com.toshi0907.oboetotte.data.VibrationPattern
 import com.toshi0907.oboetotte.data.OperationLog
 import com.toshi0907.oboetotte.data.attachmentGroupId
@@ -290,6 +294,8 @@ class MainActivity : ComponentActivity() {
                     val cloudBackupRunning by taskViewModel.cloudBackupRunning.collectAsState()
                     val updateLastCheckedAt by taskViewModel.updateLastCheckedAt.collectAsState()
                     val selectedListId by taskViewModel.selectedListId.collectAsState()
+                    val tags by taskViewModel.tags.collectAsState()
+                    val selectedTagId by taskViewModel.selectedTagId.collectAsState()
                     val showCompleted by taskViewModel.showCompleted.collectAsState()
                     val activeDisplayFilters by taskViewModel.activeDisplayFilters.collectAsState()
                     val context = LocalContext.current
@@ -410,142 +416,152 @@ class MainActivity : ComponentActivity() {
                         lifecycleOwner.lifecycle.addObserver(observer)
                         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
                     }
-                    when (currentScreen) {
-                        MainScreen.Tasks -> TaskScreen(
-                            tasks = tasks,
-                            allTasks = allTasks,
-                            lists = lists,
-                            selectedListId = selectedListId,
-                            onSelectList = taskViewModel::selectList,
-                            showCompleted = showCompleted,
-                            onSetShowCompleted = taskViewModel::setShowCompleted,
-                            activeDisplayFilters = activeDisplayFilters,
-                            onToggleDisplayFilter = taskViewModel::toggleDisplayFilter,
-                            onAddTask = taskViewModel::addTask,
-                            onToggleDone = taskViewModel::toggleDone,
-                            onUpdateTask = taskViewModel::updateTask,
-                            onRescheduleTask = taskViewModel::rescheduleTask,
-                            onDeleteTask = taskViewModel::deleteTask,
-                            onAddSubtask = taskViewModel::addSubtask,
-                            onToggleChecklistItem = taskViewModel::toggleChecklistItem,
-                            savedLocations = savedLocations,
-                            vibrationPatterns = vibrationPatterns,
-                            allAttachments = attachments,
-                            operationLogsForTaskGroup = taskViewModel::operationLogsForTaskGroup,
-                            onAddAttachment = taskViewModel::addAttachment,
-                            onDeleteAttachment = taskViewModel::deleteAttachment,
-                            showExactAlarmBanner = !exactAlarmPermissionGranted,
-                            onRequestExactAlarmPermission = {
-                                val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
-                                    data = Uri.parse("package:$packageName")
-                                }
-                                startActivity(intent)
-                            },
-                            locationPermissionGranted = locationPermissionGranted,
-                            onRequestLocationSettings = {
-                                val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                                    data = Uri.fromParts("package", packageName, null)
-                                }
-                                startActivity(intent)
-                            },
-                            updateCheckResult = updateCheckResult,
-                            isDownloadingUpdate = isDownloadingUpdate,
-                            onDownloadUpdate = ::downloadAndInstallUpdate,
-                            onOpenSettings = { currentScreen = MainScreen.Settings },
-                            openTaskRequest = openTaskRequest,
-                            onOpenTaskRequestHandled = { openTaskRequest = null },
-                            modifier = Modifier.padding(innerPadding)
-                        )
-                        MainScreen.Settings -> SettingsScreen(
-                            lists = lists,
-                            onAddList = taskViewModel::addList,
-                            onRenameList = taskViewModel::renameList,
-                            onDeleteList = taskViewModel::deleteList,
-                            savedLocations = savedLocations,
-                            onAddSavedLocation = taskViewModel::addSavedLocation,
-                            onUpdateSavedLocation = taskViewModel::updateSavedLocation,
-                            onDeleteSavedLocation = taskViewModel::deleteSavedLocation,
-                            vibrationPatterns = vibrationPatterns,
-                            onAddVibrationPattern = taskViewModel::addVibrationPattern,
-                            onUpdateVibrationPattern = taskViewModel::updateVibrationPattern,
-                            onDeleteVibrationPattern = taskViewModel::deleteVibrationPattern,
-                            onPreviewVibrationPattern = taskViewModel::previewVibrationPattern,
-                            allTasks = allTasks,
-                            notificationLogs = notificationLogs,
-                            locationUpdateLogs = locationUpdateLogs,
-                            locationTrackingIntervalMinutes = locationTrackingIntervalMinutes,
-                            onSetLocationTrackingIntervalMinutes = taskViewModel::setLocationTrackingIntervalMinutes,
-                            onSendTestNotification = {
-                                val scheduled = ReminderScheduler.scheduleTestNotification(context)
-                                OperationLogger.logAsync(
-                                    context,
-                                    OperationLogSource.APP,
-                                    "テスト通知",
-                                    if (scheduled) "送信予約" else "権限が無いため送信できず"
-                                )
-                                val message = if (scheduled) {
-                                    "${ReminderScheduler.TEST_DELAY_SECONDS}秒後にテスト通知が届きます"
-                                } else {
-                                    "「アラームとリマインダー」の権限が無いため送信できません"
-                                }
-                                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-                            },
-                            onExportRequested = {
-                                val zoned = ZonedDateTime.now()
-                                val fileName = "oboetotte_backup_%04d%02d%02d_%02d%02d%02d.zip".format(
-                                    zoned.year, zoned.monthValue, zoned.dayOfMonth,
-                                    zoned.hour, zoned.minute, zoned.second
-                                )
-                                exportBackupLauncher.launch(fileName)
-                            },
-                            onImportRequested = {
-                                // ZIP(添付あり)・旧形式のプレーンJSON(添付なし)の両方を受け付ける。
-                                // 実際の形式判定はBackupManager.import側でマジックナンバーを見て行う。
-                                importBackupLauncher.launch(arrayOf("*/*"))
-                            },
-                            cloudBackupEnabled = cloudBackupEnabled,
-                            onSetCloudBackupEnabled = taskViewModel::setCloudBackupEnabled,
-                            cloudBackupFolderUri = cloudBackupFolderUri,
-                            onSelectCloudBackupFolder = { selectCloudBackupFolderLauncher.launch(null) },
-                            cloudBackupRetentionCount = cloudBackupRetentionCount,
-                            onSetCloudBackupRetentionCount = taskViewModel::setCloudBackupRetentionCount,
-                            cloudBackupHour = cloudBackupHour,
-                            cloudBackupMinute = cloudBackupMinute,
-                            onSetCloudBackupTime = taskViewModel::setCloudBackupTime,
-                            dueTimePresets = dueTimePresets,
-                            onSetDueTimePreset = taskViewModel::setDueTimePreset,
-                            completedTaskCleanupEnabled = completedTaskCleanupEnabled,
-                            onSetCompletedTaskCleanupEnabled = taskViewModel::setCompletedTaskCleanupEnabled,
-                            completedTaskCleanupRetentionDays = completedTaskCleanupRetentionDays,
-                            onSetCompletedTaskCleanupRetentionDays = taskViewModel::setCompletedTaskCleanupRetentionDays,
-                            cloudBackupLastBackupAt = cloudBackupLastBackupAt,
-                            cloudBackupLastResult = cloudBackupLastResult,
-                            cloudBackupLastError = cloudBackupLastError,
-                            cloudBackupRunning = cloudBackupRunning,
-                            onRunCloudBackupNow = {
-                                taskViewModel.runCloudBackupNow { success ->
-                                    val message = if (success) "バックアップしました" else "バックアップに失敗しました"
+                    // タグ一覧はタスクのタイトル表示(先頭のタグ名)・詳細/編集ダイアログ等、画面の深い階層で
+                    // 広く参照するため、引数でのバケツリレーではなくCompositionLocalで渡す。
+                    CompositionLocalProvider(LocalTaskTags provides tags) {
+                        when (currentScreen) {
+                            MainScreen.Tasks -> TaskScreen(
+                                tasks = tasks,
+                                allTasks = allTasks,
+                                lists = lists,
+                                selectedListId = selectedListId,
+                                onSelectList = taskViewModel::selectList,
+                                selectedTagId = selectedTagId,
+                                onSelectTag = taskViewModel::selectTag,
+                                showCompleted = showCompleted,
+                                onSetShowCompleted = taskViewModel::setShowCompleted,
+                                activeDisplayFilters = activeDisplayFilters,
+                                onToggleDisplayFilter = taskViewModel::toggleDisplayFilter,
+                                onAddTask = taskViewModel::addTask,
+                                onToggleDone = taskViewModel::toggleDone,
+                                onUpdateTask = taskViewModel::updateTask,
+                                onRescheduleTask = taskViewModel::rescheduleTask,
+                                onDeleteTask = taskViewModel::deleteTask,
+                                onAddSubtask = taskViewModel::addSubtask,
+                                onToggleChecklistItem = taskViewModel::toggleChecklistItem,
+                                savedLocations = savedLocations,
+                                vibrationPatterns = vibrationPatterns,
+                                allAttachments = attachments,
+                                operationLogsForTaskGroup = taskViewModel::operationLogsForTaskGroup,
+                                onAddAttachment = taskViewModel::addAttachment,
+                                onDeleteAttachment = taskViewModel::deleteAttachment,
+                                showExactAlarmBanner = !exactAlarmPermissionGranted,
+                                onRequestExactAlarmPermission = {
+                                    val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                                        data = Uri.parse("package:$packageName")
+                                    }
+                                    startActivity(intent)
+                                },
+                                locationPermissionGranted = locationPermissionGranted,
+                                onRequestLocationSettings = {
+                                    val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                        data = Uri.fromParts("package", packageName, null)
+                                    }
+                                    startActivity(intent)
+                                },
+                                updateCheckResult = updateCheckResult,
+                                isDownloadingUpdate = isDownloadingUpdate,
+                                onDownloadUpdate = ::downloadAndInstallUpdate,
+                                onOpenSettings = { currentScreen = MainScreen.Settings },
+                                openTaskRequest = openTaskRequest,
+                                onOpenTaskRequestHandled = { openTaskRequest = null },
+                                modifier = Modifier.padding(innerPadding)
+                            )
+                            MainScreen.Settings -> SettingsScreen(
+                                lists = lists,
+                                onAddList = taskViewModel::addList,
+                                onRenameList = taskViewModel::renameList,
+                                onDeleteList = taskViewModel::deleteList,
+                                tags = tags,
+                                onAddTag = taskViewModel::addTag,
+                                onRenameTag = taskViewModel::renameTag,
+                                onDeleteTag = taskViewModel::deleteTag,
+                                savedLocations = savedLocations,
+                                onAddSavedLocation = taskViewModel::addSavedLocation,
+                                onUpdateSavedLocation = taskViewModel::updateSavedLocation,
+                                onDeleteSavedLocation = taskViewModel::deleteSavedLocation,
+                                vibrationPatterns = vibrationPatterns,
+                                onAddVibrationPattern = taskViewModel::addVibrationPattern,
+                                onUpdateVibrationPattern = taskViewModel::updateVibrationPattern,
+                                onDeleteVibrationPattern = taskViewModel::deleteVibrationPattern,
+                                onPreviewVibrationPattern = taskViewModel::previewVibrationPattern,
+                                allTasks = allTasks,
+                                notificationLogs = notificationLogs,
+                                locationUpdateLogs = locationUpdateLogs,
+                                locationTrackingIntervalMinutes = locationTrackingIntervalMinutes,
+                                onSetLocationTrackingIntervalMinutes = taskViewModel::setLocationTrackingIntervalMinutes,
+                                onSendTestNotification = {
+                                    val scheduled = ReminderScheduler.scheduleTestNotification(context)
+                                    OperationLogger.logAsync(
+                                        context,
+                                        OperationLogSource.APP,
+                                        "テスト通知",
+                                        if (scheduled) "送信予約" else "権限が無いため送信できず"
+                                    )
+                                    val message = if (scheduled) {
+                                        "${ReminderScheduler.TEST_DELAY_SECONDS}秒後にテスト通知が届きます"
+                                    } else {
+                                        "「アラームとリマインダー」の権限が無いため送信できません"
+                                    }
                                     Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                            updateCheckResult = updateCheckResult,
-                            updateLastCheckedAt = updateLastCheckedAt,
-                            isDownloadingUpdate = isDownloadingUpdate,
-                            onCheckForUpdate = {
-                                OperationLogger.logAsync(context, OperationLogSource.APP, "更新を確認")
-                                checkForUpdate()
-                            },
-                            onDownloadUpdate = ::downloadAndInstallUpdate,
-                            onOpenOperationLogs = { currentScreen = MainScreen.OperationLog },
-                            onBack = { currentScreen = MainScreen.Tasks },
-                            modifier = Modifier.padding(innerPadding)
-                        )
-                        MainScreen.OperationLog -> OperationLogScreen(
-                            logs = operationLogs,
-                            onClear = taskViewModel::clearOperationLogs,
-                            onBack = { currentScreen = MainScreen.Settings },
-                            modifier = Modifier.padding(innerPadding)
-                        )
+                                },
+                                onExportRequested = {
+                                    val zoned = ZonedDateTime.now()
+                                    val fileName = "oboetotte_backup_%04d%02d%02d_%02d%02d%02d.zip".format(
+                                        zoned.year, zoned.monthValue, zoned.dayOfMonth,
+                                        zoned.hour, zoned.minute, zoned.second
+                                    )
+                                    exportBackupLauncher.launch(fileName)
+                                },
+                                onImportRequested = {
+                                    // ZIP(添付あり)・旧形式のプレーンJSON(添付なし)の両方を受け付ける。
+                                    // 実際の形式判定はBackupManager.import側でマジックナンバーを見て行う。
+                                    importBackupLauncher.launch(arrayOf("*/*"))
+                                },
+                                cloudBackupEnabled = cloudBackupEnabled,
+                                onSetCloudBackupEnabled = taskViewModel::setCloudBackupEnabled,
+                                cloudBackupFolderUri = cloudBackupFolderUri,
+                                onSelectCloudBackupFolder = { selectCloudBackupFolderLauncher.launch(null) },
+                                cloudBackupRetentionCount = cloudBackupRetentionCount,
+                                onSetCloudBackupRetentionCount = taskViewModel::setCloudBackupRetentionCount,
+                                cloudBackupHour = cloudBackupHour,
+                                cloudBackupMinute = cloudBackupMinute,
+                                onSetCloudBackupTime = taskViewModel::setCloudBackupTime,
+                                dueTimePresets = dueTimePresets,
+                                onSetDueTimePreset = taskViewModel::setDueTimePreset,
+                                completedTaskCleanupEnabled = completedTaskCleanupEnabled,
+                                onSetCompletedTaskCleanupEnabled = taskViewModel::setCompletedTaskCleanupEnabled,
+                                completedTaskCleanupRetentionDays = completedTaskCleanupRetentionDays,
+                                onSetCompletedTaskCleanupRetentionDays = taskViewModel::setCompletedTaskCleanupRetentionDays,
+                                cloudBackupLastBackupAt = cloudBackupLastBackupAt,
+                                cloudBackupLastResult = cloudBackupLastResult,
+                                cloudBackupLastError = cloudBackupLastError,
+                                cloudBackupRunning = cloudBackupRunning,
+                                onRunCloudBackupNow = {
+                                    taskViewModel.runCloudBackupNow { success ->
+                                        val message = if (success) "バックアップしました" else "バックアップに失敗しました"
+                                        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                updateCheckResult = updateCheckResult,
+                                updateLastCheckedAt = updateLastCheckedAt,
+                                isDownloadingUpdate = isDownloadingUpdate,
+                                onCheckForUpdate = {
+                                    OperationLogger.logAsync(context, OperationLogSource.APP, "更新を確認")
+                                    checkForUpdate()
+                                },
+                                onDownloadUpdate = ::downloadAndInstallUpdate,
+                                onOpenOperationLogs = { currentScreen = MainScreen.OperationLog },
+                                onBack = { currentScreen = MainScreen.Tasks },
+                                modifier = Modifier.padding(innerPadding)
+                            )
+                            MainScreen.OperationLog -> OperationLogScreen(
+                                logs = operationLogs,
+                                onClear = taskViewModel::clearOperationLogs,
+                                onBack = { currentScreen = MainScreen.Settings },
+                                modifier = Modifier.padding(innerPadding)
+                            )
+                        }
                     }
                 }
             }
@@ -751,6 +767,8 @@ fun TaskScreen(
     lists: List<TaskList>,
     selectedListId: Long?,
     onSelectList: (Long?) -> Unit,
+    selectedTagId: Long? = null,
+    onSelectTag: (Long?) -> Unit = {},
     showCompleted: Boolean,
     onSetShowCompleted: (Boolean) -> Unit,
     activeDisplayFilters: Set<TaskDisplayFilter>,
@@ -836,6 +854,12 @@ fun TaskScreen(
                     onSelectList(it)
                     closeDrawer()
                 },
+                tags = LocalTaskTags.current,
+                selectedTagId = selectedTagId,
+                onSelectTag = {
+                    onSelectTag(it)
+                    closeDrawer()
+                },
                 activeDisplayFilters = activeDisplayFilters,
                 onToggleDisplayFilter = onToggleDisplayFilter,
                 showCompleted = showCompleted,
@@ -858,6 +882,8 @@ fun TaskScreen(
                 TaskScreenHeader(
                     lists = lists,
                     selectedListId = selectedListId,
+                    tags = LocalTaskTags.current,
+                    selectedTagId = selectedTagId,
                     activeDisplayFilters = activeDisplayFilters,
                     showCalendar = showCalendar,
                     onOpenDrawer = { drawerScope.launch { drawerState.open() } }
@@ -943,6 +969,7 @@ fun TaskScreen(
                     TaskCalendar(
                         tasks = allTasks,
                         selectedListId = selectedListId,
+                        selectedTagId = selectedTagId,
                         nowMillis = nowMillis,
                         onViewTask = { viewingTask = it },
                         modifier = Modifier
@@ -1096,6 +1123,12 @@ fun TaskScreen(
     }
 }
 
+/**
+ * タグの一覧。[MainActivity]の`setContent`で[TaskViewModel.tags]を提供する。タスクのタイトル先頭の
+ * タグ名表示や、詳細・編集ダイアログでのタグ表示・選択に使う(プレビュー等で未提供の場合は空)。
+ */
+val LocalTaskTags = compositionLocalOf<List<TaskTag>> { emptyList() }
+
 /** 表示フィルタのメイン画面上での表示名。 */
 internal val TaskDisplayFilter.label: String
     get() = when (this) {
@@ -1111,6 +1144,8 @@ internal val TaskDisplayFilter.label: String
 private fun TaskScreenHeader(
     lists: List<TaskList>,
     selectedListId: Long?,
+    tags: List<TaskTag>,
+    selectedTagId: Long?,
     activeDisplayFilters: Set<TaskDisplayFilter>,
     showCalendar: Boolean,
     onOpenDrawer: () -> Unit
@@ -1119,6 +1154,12 @@ private fun TaskScreenHeader(
         null -> "すべて"
         TaskViewModel.UNASSIGNED_LIST_ID -> "リスト未登録"
         else -> lists.find { it.id == selectedListId }?.name ?: "すべて"
+    }
+    // タグで絞り込み中の場合のみ、リスト名の下に表示する(「すべて」の場合は出さない)。
+    val selectedTagName = when (selectedTagId) {
+        null -> null
+        TaskViewModel.UNASSIGNED_TAG_ID -> "タグなし"
+        else -> tags.find { it.id == selectedTagId }?.name
     }
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -1141,6 +1182,15 @@ private fun TaskScreenHeader(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            if (selectedTagName != null) {
+                Text(
+                    text = "🏷 $selectedTagName",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             // 表示フィルタはカレンダー表示には適用しないため、カレンダー表示中は出さない。
             if (!showCalendar && activeDisplayFilters.isNotEmpty()) {
                 Text(
@@ -1165,7 +1215,7 @@ private fun TaskScreenHeader(
 }
 
 /**
- * [TaskScreen]の☰ボタンで開くドロワーの中身。リスト選択(単一選択)・表示フィルタ(複数選択)・
+ * [TaskScreen]の☰ボタンで開くドロワーの中身。リスト選択(単一選択)・タグ選択(単一選択)・表示フィルタ(複数選択)・
  * 表示切り替え(完了済みの表示/カレンダー表示)・設定画面への遷移をまとめる。
  */
 @Composable
@@ -1173,6 +1223,9 @@ private fun TaskScreenDrawer(
     lists: List<TaskList>,
     selectedListId: Long?,
     onSelectList: (Long?) -> Unit,
+    tags: List<TaskTag>,
+    selectedTagId: Long?,
+    onSelectTag: (Long?) -> Unit,
     activeDisplayFilters: Set<TaskDisplayFilter>,
     onToggleDisplayFilter: (TaskDisplayFilter) -> Unit,
     showCompleted: Boolean,
@@ -1200,6 +1253,17 @@ private fun TaskScreenDrawer(
             }
             lists.forEach { list ->
                 DrawerRadioRow(list.name, selectedListId == list.id) { onSelectList(list.id) }
+            }
+
+            // タグの絞り込み(単一選択)。リストの絞り込みとはAND条件で併用する。
+            HorizontalDivider(modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
+            DrawerSectionLabel("タグ")
+            DrawerRadioRow("すべて", selectedTagId == null) { onSelectTag(null) }
+            DrawerRadioRow("タグなし", selectedTagId == TaskViewModel.UNASSIGNED_TAG_ID) {
+                onSelectTag(TaskViewModel.UNASSIGNED_TAG_ID)
+            }
+            tags.forEach { tag ->
+                DrawerRadioRow(tag.name, selectedTagId == tag.id) { onSelectTag(tag.id) }
             }
 
             HorizontalDivider(modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
@@ -1358,7 +1422,8 @@ fun TaskTreeRow(
             }
             Column {
                 Text(
-                    text = task.title,
+                    // タイトルの先頭に付与されたタグ名を表示する(例: `[太郎] 買い物`)。
+                    text = task.titleWithTags(LocalTaskTags.current),
                     textDecoration = if (task.isDone) TextDecoration.LineThrough else null,
                     color = if (task.isDone) {
                         MaterialTheme.colorScheme.onSurfaceVariant
@@ -1518,6 +1583,8 @@ fun TaskDetailDialog(
     val taskOperationLogs by remember(taskGroupId) { operationLogsForTaskGroup(taskGroupId) }
         .collectAsState(initial = emptyList())
     val listName = lists.find { it.id == current.listId }?.name
+    val tagIdSet = TaskTags.parse(current.tagIds).toSet()
+    val tagNames = LocalTaskTags.current.filter { it.id in tagIdSet }.map { it.name }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1554,6 +1621,9 @@ fun TaskDetailDialog(
                 }
                 if (listName != null) {
                     Text(text = "リスト: $listName", style = MaterialTheme.typography.bodyMedium)
+                }
+                if (tagNames.isNotEmpty()) {
+                    Text(text = "タグ: ${tagNames.joinToString("、")}", style = MaterialTheme.typography.bodyMedium)
                 }
                 current.url?.let { url ->
                     Text(
@@ -1747,6 +1817,10 @@ fun SettingsScreen(
     onAddList: (String) -> Unit,
     onRenameList: (TaskList, String) -> Unit,
     onDeleteList: (TaskList) -> Unit,
+    tags: List<TaskTag> = emptyList(),
+    onAddTag: (String) -> Unit = {},
+    onRenameTag: (TaskTag, String) -> Unit = { _, _ -> },
+    onDeleteTag: (TaskTag) -> Unit = {},
     savedLocations: List<SavedLocation>,
     onAddSavedLocation: (String, Double, Double, Int) -> Unit,
     onUpdateSavedLocation: (SavedLocation, String, Int) -> Unit,
@@ -1794,6 +1868,7 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     var showManageLists by remember { mutableStateOf(false) }
+    var showManageTags by remember { mutableStateOf(false) }
     var showManageLocations by remember { mutableStateOf(false) }
     var showManageVibrationPatterns by remember { mutableStateOf(false) }
     var showLocationDebug by remember { mutableStateOf(false) }
@@ -1870,6 +1945,15 @@ fun SettingsScreen(
             )
             TextButton(onClick = { showManageLists = true }) {
                 Text("リストを編集")
+            }
+
+            Text(
+                text = "タグ",
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.padding(top = 8.dp)
+            )
+            TextButton(onClick = { showManageTags = true }) {
+                Text("タグを編集")
             }
 
             Text(
@@ -2141,6 +2225,16 @@ fun SettingsScreen(
             onRenameList = onRenameList,
             onDeleteList = onDeleteList,
             onDismiss = { showManageLists = false }
+        )
+    }
+
+    if (showManageTags) {
+        ManageTagsDialog(
+            tags = tags,
+            onAddTag = onAddTag,
+            onRenameTag = onRenameTag,
+            onDeleteTag = onDeleteTag,
+            onDismiss = { showManageTags = false }
         )
     }
 
@@ -2462,22 +2556,72 @@ fun ManageListsDialog(
     onDeleteList: (TaskList) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var newListName by remember { mutableStateOf("") }
-    var renamingListId by remember { mutableStateOf<Long?>(null) }
+    ManageNamedItemsDialog(
+        title = "リストを編集",
+        newNameLabel = "新しいリスト名",
+        items = lists,
+        idOf = { it.id },
+        nameOf = { it.name },
+        onAdd = onAddList,
+        onRename = onRenameList,
+        onDelete = onDeleteList,
+        onDismiss = onDismiss
+    )
+}
+
+/** 設定画面の「タグを編集」。タグを削除すると、各タスクからもそのタグが外れる。 */
+@Composable
+fun ManageTagsDialog(
+    tags: List<TaskTag>,
+    onAddTag: (String) -> Unit,
+    onRenameTag: (TaskTag, String) -> Unit,
+    onDeleteTag: (TaskTag) -> Unit,
+    onDismiss: () -> Unit
+) {
+    ManageNamedItemsDialog(
+        title = "タグを編集",
+        newNameLabel = "新しいタグ名",
+        items = tags,
+        idOf = { it.id },
+        nameOf = { it.name },
+        onAdd = onAddTag,
+        onRename = onRenameTag,
+        onDelete = onDeleteTag,
+        onDismiss = onDismiss
+    )
+}
+
+/**
+ * 名前だけを持つ項目(リスト・タグ)の追加・名前変更(名前のタップで編集)・削除を行う共通ダイアログ。
+ */
+@Composable
+private fun <T> ManageNamedItemsDialog(
+    title: String,
+    newNameLabel: String,
+    items: List<T>,
+    idOf: (T) -> Long,
+    nameOf: (T) -> String,
+    onAdd: (String) -> Unit,
+    onRename: (T, String) -> Unit,
+    onDelete: (T) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var newName by remember { mutableStateOf("") }
+    var renamingId by remember { mutableStateOf<Long?>(null) }
     var renameText by remember { mutableStateOf("") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("リストを編集") },
+        title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                lists.forEach { list ->
+                items.forEach { item ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        if (renamingListId == list.id) {
+                        if (renamingId == idOf(item)) {
                             OutlinedTextField(
                                 value = renameText,
                                 onValueChange = { renameText = it },
@@ -2485,22 +2629,22 @@ fun ManageListsDialog(
                                 singleLine = true
                             )
                             TextButton(onClick = {
-                                onRenameList(list, renameText)
-                                renamingListId = null
+                                onRename(item, renameText)
+                                renamingId = null
                             }) {
                                 Text("保存")
                             }
                         } else {
                             Text(
-                                text = list.name,
+                                text = nameOf(item),
                                 modifier = Modifier
                                     .weight(1f)
                                     .clickable {
-                                        renamingListId = list.id
-                                        renameText = list.name
+                                        renamingId = idOf(item)
+                                        renameText = nameOf(item)
                                     }
                             )
-                            TextButton(onClick = { onDeleteList(list) }) {
+                            TextButton(onClick = { onDelete(item) }) {
                                 Text("削除")
                             }
                         }
@@ -2512,15 +2656,15 @@ fun ManageListsDialog(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     OutlinedTextField(
-                        value = newListName,
-                        onValueChange = { newListName = it },
+                        value = newName,
+                        onValueChange = { newName = it },
                         modifier = Modifier.weight(1f),
-                        label = { Text("新しいリスト名") },
+                        label = { Text(newNameLabel) },
                         singleLine = true
                     )
                     TextButton(onClick = {
-                        onAddList(newListName)
-                        newListName = ""
+                        onAdd(newName)
+                        newName = ""
                     }) {
                         Text("追加")
                     }
@@ -3080,6 +3224,8 @@ fun EditTaskDialog(
     var showAttachmentSourceDialog by remember { mutableStateOf(false) }
     var title by remember(task.id) { mutableStateOf(task.title) }
     var listId by remember(task.id) { mutableStateOf(task.listId) }
+    val tags = LocalTaskTags.current
+    var selectedTagIds by remember(task.id) { mutableStateOf(TaskTags.parse(task.tagIds).toSet()) }
     var url by remember(task.id) { mutableStateOf(task.url ?: "") }
     var memo by remember(task.id) { mutableStateOf(task.memo ?: "") }
     // 項目ごとに一意なキーを振る(新規追加分はnextChecklistKeyから採番)。
@@ -3183,6 +3329,31 @@ fun EditTaskDialog(
                             onClick = { listId = list.id },
                             label = { Text(list.name) }
                         )
+                    }
+                }
+                EditTaskSectionTitle("タグ")
+                if (tags.isEmpty()) {
+                    Text(
+                        text = "設定画面の「タグを編集」から追加できます",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    // 複数選択可。タップで付与/解除を切り替える。
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        items(tags, key = { it.id }) { tag ->
+                            val selected = tag.id in selectedTagIds
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    selectedTagIds = if (selected) selectedTagIds - tag.id else selectedTagIds + tag.id
+                                },
+                                label = { Text(tag.name) }
+                            )
+                        }
                     }
                 }
                 EditTaskSectionTitle("URL")
@@ -3758,6 +3929,7 @@ fun EditTaskDialog(
                         TaskEdits(
                             title = title,
                             listId = listId,
+                            tagIds = TaskTags.format(selectedTagIds),
                             dueAt = customAligned?.first ?: dueAt,
                             repeatRule = repeatRule,
                             repeatDaysOfWeek = daysOfWeek,
