@@ -5,11 +5,14 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.Modifier
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -72,7 +75,8 @@ class SnoozePickerActivity : ComponentActivity() {
                     onDismissRequest = { finish() },
                     title = { Text("スヌーズ") },
                     text = {
-                        Column {
+                        // 選択肢が増えたため、画面が低い・文字サイズが大きい場合でも全項目に届くようスクロール可能にする。
+                        Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                             ReminderScheduler.SNOOZE_OPTIONS.forEach { option ->
                                 TextButton(onClick = { snoozeAndFinish(taskId, option.minutes, option.label) }) {
                                     Text(option.label)

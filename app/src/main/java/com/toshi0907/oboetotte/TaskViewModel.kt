@@ -742,8 +742,12 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
     fun postponeTask(task: Task, option: PostponeOption) {
         viewModelScope.launch {
             val minutesOfDay = DueTimePresetSettings.getAll(appContext)
-            TaskDueShifter.shift(appContext, task, OperationLogSource.APP, "延期(${option.label})") { current ->
+            val shifted = TaskDueShifter.shift(appContext, task, OperationLogSource.APP, "延期(${option.label})") { current ->
                 option.targetAt(System.currentTimeMillis(), minutesOfDay, current.dueAt)
+            }
+            if (!shifted) {
+                // 押した時点で夜の時刻を過ぎていた・期限が変更済み等(通知のスヌーズ画面と同じ文言で知らせる)。
+                Toast.makeText(appContext, "期限を延期できませんでした", Toast.LENGTH_SHORT).show()
             }
         }
     }
