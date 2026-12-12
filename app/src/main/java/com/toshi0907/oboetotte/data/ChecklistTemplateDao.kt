@@ -18,8 +18,9 @@ interface ChecklistTemplateDao {
     @Query("SELECT * FROM checklist_templates WHERE name = :name ORDER BY id ASC LIMIT 1")
     suspend fun findByName(name: String): ChecklistTemplate?
 
+    /** 更新した行数を返す(削除済みのテンプレートなら0)。 */
     @Update
-    suspend fun update(template: ChecklistTemplate)
+    suspend fun update(template: ChecklistTemplate): Int
 
     @Delete
     suspend fun delete(template: ChecklistTemplate)

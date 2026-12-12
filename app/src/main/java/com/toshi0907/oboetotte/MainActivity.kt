@@ -1173,7 +1173,12 @@ val LocalTaskTags = compositionLocalOf<List<TaskTag>> { emptyList() }
 /** チェックリストのテンプレート一覧と、編集画面の「テンプレートとして保存」の処理([TaskViewModel.saveChecklistTemplate])。 */
 data class ChecklistTemplateSupport(
     val templates: List<ChecklistTemplate> = emptyList(),
-    val onSave: (name: String, items: List<ChecklistItem>) -> Unit = { _, _ -> }
+    val onSave: (
+        name: String,
+        items: List<ChecklistItem>,
+        overwrite: Boolean,
+        onResult: (ChecklistTemplateSaveResult) -> Unit
+    ) -> Unit = { _, _, _, _ -> }
 )
 
 /**
@@ -1905,7 +1910,12 @@ fun SettingsScreen(
     onUpdateSavedLocation: (SavedLocation, String, Int) -> Unit,
     onDeleteSavedLocation: (SavedLocation) -> Unit,
     checklistTemplates: List<ChecklistTemplate> = emptyList(),
-    onSaveChecklistTemplate: (ChecklistTemplate?, String, List<ChecklistItem>) -> Unit = { _, _, _ -> },
+    onSaveChecklistTemplate: (
+        ChecklistTemplate?,
+        String,
+        List<ChecklistItem>,
+        (ChecklistTemplateSaveResult) -> Unit
+    ) -> Unit = { _, _, _, _ -> },
     onDeleteChecklistTemplate: (ChecklistTemplate) -> Unit = {},
     vibrationPatterns: List<VibrationPattern> = emptyList(),
     onAddVibrationPattern: (String, Long, Long, Long) -> Unit = { _, _, _, _ -> },
@@ -2723,10 +2733,11 @@ fun ManageTagsDialog(
 @Composable
 fun ManageChecklistTemplatesDialog(
     templates: List<ChecklistTemplate>,
-    onSave: (ChecklistTemplate?, String, List<ChecklistItem>) -> Unit,
+    onSave: (ChecklistTemplate?, String, List<ChecklistItem>, (ChecklistTemplateSaveResult) -> Unit) -> Unit,
     onDelete: (ChecklistTemplate) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
     // 編集中のテンプレート。新規作成中はcreatingをtrueにする。
     var editing by remember { mutableStateOf<ChecklistTemplate?>(null) }
     var creating by remember { mutableStateOf(false) }
@@ -2782,9 +2793,23 @@ fun ManageChecklistTemplatesDialog(
             template = target,
             otherNames = templates.filter { it.id != target?.id }.map { it.name }.toSet(),
             onConfirm = { name, items ->
-                onSave(target, name, items)
-                editing = null
-                creating = false
+                onSave(target, name, items) { result ->
+                    when (result) {
+                        ChecklistTemplateSaveResult.SAVED, ChecklistTemplateSaveResult.OVERWRITTEN -> {
+                            editing = null
+                            creating = false
+                        }
+                        // 一覧の表示後に同名のテンプレートが追加された場合等。編集中の内容を残すためダイアログは閉じない。
+                        ChecklistTemplateSaveResult.NAME_EXISTS ->
+                            Toast.makeText(context, "同じ名前のテンプレートがあります", Toast.LENGTH_SHORT).show()
+                        ChecklistTemplateSaveResult.NOT_FOUND -> {
+                            Toast.makeText(context, "テンプレートは削除されています", Toast.LENGTH_SHORT).show()
+                            editing = null
+                            creating = false
+                        }
+                        ChecklistTemplateSaveResult.INVALID -> {}
+                    }
+                }
             },
             onDismiss = {
                 editing = null
@@ -2938,17 +2963,35 @@ private fun ChecklistTemplatePickerDialog(
 
 /**
  * 編集画面の「テンプレートとして保存」。テンプレート名を入力させ、[existingNames]に同名(前後の空白を除いて比較)が
- * あれば上書きの確認を挟む。
+ * あれば上書きの確認を挟む。[existingNames]は表示時点の一覧のため、保存時に同名が見つかった場合
+ * ([ChecklistTemplateSaveResult.NAME_EXISTS])も上書きの確認を表示する。保存できたら[onSaved]を呼ぶ。
  */
 @Composable
 private fun SaveChecklistTemplateDialog(
     existingNames: Set<String>,
-    onConfirm: (String) -> Unit,
+    onSave: (name: String, overwrite: Boolean, onResult: (ChecklistTemplateSaveResult) -> Unit) -> Unit,
+    onSaved: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
     var name by remember { mutableStateOf("") }
     var confirmingOverwrite by remember { mutableStateOf(false) }
     val normalizedName = Checklist.normalizeText(name)
+    val save: (Boolean) -> Unit = { overwrite ->
+        val savingName = normalizedName
+        onSave(savingName, overwrite) { result ->
+            when (result) {
+                ChecklistTemplateSaveResult.SAVED, ChecklistTemplateSaveResult.OVERWRITTEN -> onSaved(savingName)
+                ChecklistTemplateSaveResult.NAME_EXISTS -> confirmingOverwrite = true
+                // 上書きの確認中に対象が削除された場合。名前入力に戻し、もう一度「保存」で新規に保存できるようにする。
+                ChecklistTemplateSaveResult.NOT_FOUND -> {
+                    confirmingOverwrite = false
+                    Toast.makeText(context, "上書き対象のテンプレートが削除されました", Toast.LENGTH_SHORT).show()
+                }
+                ChecklistTemplateSaveResult.INVALID -> {}
+            }
+        }
+    }
 
     if (confirmingOverwrite) {
         AlertDialog(
@@ -2956,7 +2999,7 @@ private fun SaveChecklistTemplateDialog(
             title = { Text("テンプレートを上書き") },
             text = { Text("「$normalizedName」は既にあります。内容を上書きしますか？") },
             confirmButton = {
-                TextButton(onClick = { onConfirm(normalizedName) }) {
+                TextButton(onClick = { save(true) }) {
                     Text("上書き")
                 }
             },
@@ -2991,7 +3034,7 @@ private fun SaveChecklistTemplateDialog(
         confirmButton = {
             TextButton(
                 onClick = {
-                    if (normalizedName in existingNames) confirmingOverwrite = true else onConfirm(normalizedName)
+                    if (normalizedName in existingNames) confirmingOverwrite = true else save(false)
                 },
                 enabled = normalizedName.isNotEmpty()
             ) {
@@ -4335,7 +4378,10 @@ fun EditTaskDialog(
                     // 未確定の入力欄の内容も含めて保存する(「保存」時と同じく項目として扱う)。
                     TextButton(
                         onClick = { showSaveChecklistTemplate = true },
-                        enabled = checklistItems.isNotEmpty() || Checklist.itemsFromInput(checklistInput).isNotEmpty()
+                        // 文言を空にした項目は保存されないため、保存できる項目が1つも無ければ押せないようにする。
+                        enabled = Checklist.formatTemplate(
+                            checklistItems.map { it.item } + Checklist.itemsFromInput(checklistInput)
+                        ) != null
                     ) {
                         Text("テンプレートとして保存")
                     }
@@ -4602,11 +4648,15 @@ fun EditTaskDialog(
     if (showSaveChecklistTemplate) {
         SaveChecklistTemplateDialog(
             existingNames = checklistTemplateSupport.templates.map { it.name }.toSet(),
-            onConfirm = { name ->
+            onSave = { name, overwrite, onResult ->
                 checklistTemplateSupport.onSave(
                     name,
-                    checklistItems.map { it.item } + Checklist.itemsFromInput(checklistInput)
+                    checklistItems.map { it.item } + Checklist.itemsFromInput(checklistInput),
+                    overwrite,
+                    onResult
                 )
+            },
+            onSaved = { name ->
                 showSaveChecklistTemplate = false
                 Toast.makeText(context, "テンプレート「$name」を保存しました", Toast.LENGTH_SHORT).show()
             },

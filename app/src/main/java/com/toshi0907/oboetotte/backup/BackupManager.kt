@@ -461,11 +461,12 @@ object BackupManager {
             }
         }
 
-        // チェックリストのテンプレート機能追加前のバックアップにはchecklistTemplatesキーが無いため、
-        // 無ければ空扱いにする。名前・項目が空になるもの(不正・改ざんされたファイル)は取り込まない。
+        // チェックリストのテンプレート機能追加前のバックアップにはchecklistTemplatesキーが無い。その場合は
+        // null とし、端末上の既存のテンプレートを消さずに残す(操作ログと同じ扱い)。名前・項目が空になるもの、
+        // 名前・IDが重複するもの(不正・改ざんされたファイル)は取り込まない。
         val checklistTemplatesJson = json.optJSONArray("checklistTemplates")
         val checklistTemplates = if (checklistTemplatesJson == null) {
-            emptyList()
+            null
         } else {
             (0 until checklistTemplatesJson.length()).mapNotNull { i ->
                 val obj = checklistTemplatesJson.getJSONObject(i)
@@ -476,7 +477,7 @@ object BackupManager {
                 } else {
                     ChecklistTemplate(id = obj.getLong("id"), name = name, items = items)
                 }
-            }
+            }.distinctBy { it.name }.distinctBy { it.id }
         }
 
         val attachmentsJson = json.optJSONArray("attachments")
@@ -580,14 +581,16 @@ object BackupManager {
                 db.taskAttachmentDao().deleteAll()
                 db.vibrationPatternDao().deleteAll()
                 db.taskTagDao().deleteAll()
-                db.checklistTemplateDao().deleteAll()
                 db.taskListDao().insertAll(lists)
                 db.taskTagDao().insertAll(tags)
                 db.taskDao().insertAll(tasks)
                 db.savedLocationDao().insertAll(savedLocations)
                 db.taskAttachmentDao().insertAll(attachments)
                 db.vibrationPatternDao().insertAll(vibrationPatterns)
-                db.checklistTemplateDao().insertAll(checklistTemplates)
+                if (checklistTemplates != null) {
+                    db.checklistTemplateDao().deleteAll()
+                    db.checklistTemplateDao().insertAll(checklistTemplates)
+                }
                 if (operationLogs != null) {
                     // バックアップに操作ログが含まれていれば全件置き換える。ログのtaskGroupIdは
                     // 同じバックアップ内のタスクのIDを指しており、タスクも元のIDのまま復元されるため
