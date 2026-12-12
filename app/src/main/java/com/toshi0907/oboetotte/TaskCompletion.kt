@@ -80,6 +80,8 @@ object TaskCompletion {
                 isDone = false,
                 completedAt = null,
                 dueAt = computedNextDueAt,
+                // 先送り回数は回ごとに数えるため、次回分は0から。
+                postponeCount = 0,
                 // チェックリストの項目は引き継ぎ、チェックはすべて外す。
                 checklist = Checklist.resetChecks(latestChecklist),
                 // タグも同様に、詳細画面以外(タグ削除等)で更新されている可能性があるためDBの最新値を引き継ぐ。

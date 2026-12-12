@@ -111,6 +111,7 @@ import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.style.TextDecoration
@@ -288,6 +289,7 @@ class MainActivity : ComponentActivity() {
                     val locationTrackingIntervalMinutes by
                         taskViewModel.locationTrackingIntervalMinutes.collectAsState()
                     val dueTimePresets by taskViewModel.dueTimePresets.collectAsState()
+                    val postponeHighlightThreshold by taskViewModel.postponeHighlightThreshold.collectAsState()
                     val cloudBackupEnabled by taskViewModel.cloudBackupEnabled.collectAsState()
                     val cloudBackupFolderUri by taskViewModel.cloudBackupFolderUri.collectAsState()
                     val cloudBackupRetentionCount by taskViewModel.cloudBackupRetentionCount.collectAsState()
@@ -433,6 +435,7 @@ class MainActivity : ComponentActivity() {
                     // 広く参照するため、引数でのバケツリレーではなくCompositionLocalで渡す。
                     CompositionLocalProvider(
                         LocalTaskTags provides tags,
+                        LocalPostponeHighlightThreshold provides postponeHighlightThreshold,
                         LocalHolidays provides holidayData.holidays,
                         LocalChecklistTemplates provides ChecklistTemplateSupport(
                             templates = checklistTemplates,
@@ -553,6 +556,8 @@ class MainActivity : ComponentActivity() {
                                 onSetCloudBackupTime = taskViewModel::setCloudBackupTime,
                                 dueTimePresets = dueTimePresets,
                                 onSetDueTimePreset = taskViewModel::setDueTimePreset,
+                                postponeHighlightThreshold = postponeHighlightThreshold,
+                                onSetPostponeHighlightThreshold = taskViewModel::setPostponeHighlightThreshold,
                                 completedTaskCleanupEnabled = completedTaskCleanupEnabled,
                                 onSetCompletedTaskCleanupEnabled = taskViewModel::setCompletedTaskCleanupEnabled,
                                 completedTaskCleanupRetentionDays = completedTaskCleanupRetentionDays,
@@ -1170,6 +1175,25 @@ fun TaskScreen(
  */
 val LocalTaskTags = compositionLocalOf<List<TaskTag>> { emptyList() }
 
+/** 先送り回数を強調表示する閾値(設定画面で変更。一覧の行・詳細画面で参照するためCompositionLocalで渡す)。 */
+val LocalPostponeHighlightThreshold = compositionLocalOf { PostponeCountSettings.DEFAULT_HIGHLIGHT_THRESHOLD }
+
+/**
+ * 先送り回数「↷N」(0回なら何も表示しない)。閾値([LocalPostponeHighlightThreshold])以上ならエラー色・太字で強調する。
+ * 未完了のタスクのみ強調し、完了済みは通常の補助色で表示する。
+ */
+@Composable
+fun PostponeCountText(task: Task, style: TextStyle = MaterialTheme.typography.bodySmall) {
+    val label = task.postponeCountLabel() ?: return
+    val highlighted = !task.isDone && task.isPostponeHighlighted(LocalPostponeHighlightThreshold.current)
+    Text(
+        text = label,
+        style = style,
+        color = if (highlighted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+        fontWeight = if (highlighted) FontWeight.Bold else null
+    )
+}
+
 /** チェックリストのテンプレート一覧と、編集画面の「テンプレートとして保存」の処理([TaskViewModel.saveChecklistTemplate])。 */
 data class ChecklistTemplateSupport(
     val templates: List<ChecklistTemplate> = emptyList(),
@@ -1496,19 +1520,27 @@ fun TaskTreeRow(
                     }
                 )
                 if (task.dueAt != null || task.repeatRule != null || locationLabel(task) != null) {
-                    Text(
-                        text = listOfNotNull(
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        // 先送り回数「↷N」は期限の行の末尾に表示する(期限の色とは別に、閾値以上なら強調)。
+                        val dueText = listOfNotNull(
                             task.dueAt?.let { formatDueAt(it) },
                             repeatRuleLabel(task),
                             locationLabel(task)
-                        ).joinToString(" ・ "),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = when {
-                            isOverdue -> MaterialTheme.colorScheme.error
-                            isDueToday -> if (isSystemInDarkTheme()) Green80 else Green40
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        ).joinToString(" ・ ")
+                        if (dueText.isNotEmpty()) {
+                            Text(
+                                text = dueText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = when {
+                                    isOverdue -> MaterialTheme.colorScheme.error
+                                    isDueToday -> if (isSystemInDarkTheme()) Green80 else Green40
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
                         }
-                    )
+                        PostponeCountText(task)
+                    }
                 }
                 if (children.isNotEmpty()) {
                     Text(
@@ -1700,7 +1732,18 @@ fun TaskDetailDialog(
                         modifier = Modifier.clickable { openUrl(context, url) }
                     )
                 }
-                Text(text = current.dueAt?.let { formatDueAt(it) } ?: "期限なし")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = current.dueAt?.let { formatDueAt(it) } ?: "期限なし",
+                        // 大きな文字サイズでも「↷N」の幅を残す。
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    // 先送り回数「↷N」(0回は非表示。docs/architecture/postpone-count.md)。
+                    PostponeCountText(current, style = MaterialTheme.typography.bodyMedium)
+                }
                 // 未完了で期限のあるタスク(不定期以外)には、期限切れかどうかに関わらずワンタップ延期
                 // (「今夜」「明日の朝」、タップ時点基準)と、元の期限の日付を後ろへずらすリスケボタン
                 // (時刻は元のまま)を表示する(docs/architecture/task-reschedule.md)。
@@ -1929,6 +1972,8 @@ fun SettingsScreen(
     onSetLocationTrackingIntervalMinutes: (Int) -> Unit = {},
     dueTimePresets: Map<DueTimeSlot, Int> = emptyMap(),
     onSetDueTimePreset: (DueTimeSlot, Int, Int) -> Unit = { _, _, _ -> },
+    postponeHighlightThreshold: Int = PostponeCountSettings.DEFAULT_HIGHLIGHT_THRESHOLD,
+    onSetPostponeHighlightThreshold: (Int) -> Unit = {},
     onSendTestNotification: () -> Unit,
     onExportRequested: () -> Unit,
     onImportRequested: () -> Unit,
@@ -2132,6 +2177,41 @@ fun SettingsScreen(
                     TextButton(onClick = { editingDueTimeSlot = slot }) {
                         Text("変更")
                     }
+                }
+            }
+
+            Text(
+                text = "先送り回数",
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.padding(top = 8.dp)
+            )
+            var postponeThresholdInput by remember(postponeHighlightThreshold) {
+                mutableStateOf(postponeHighlightThreshold.toString())
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(top = 4.dp)
+            ) {
+                OutlinedTextField(
+                    value = postponeThresholdInput,
+                    onValueChange = { postponeThresholdInput = it.filter { c -> c.isDigit() }.take(2) },
+                    label = { Text("強調表示(回以上)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.width(160.dp)
+                )
+                TextButton(onClick = {
+                    val threshold = postponeThresholdInput.toIntOrNull()?.coerceIn(
+                        PostponeCountSettings.MIN_HIGHLIGHT_THRESHOLD,
+                        PostponeCountSettings.MAX_HIGHLIGHT_THRESHOLD
+                    )
+                    if (threshold != null) {
+                        onSetPostponeHighlightThreshold(threshold)
+                        postponeThresholdInput = threshold.toString()
+                    }
+                }) {
+                    Text("保存")
                 }
             }
 

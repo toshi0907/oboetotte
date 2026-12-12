@@ -375,6 +375,11 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
     /** 期限クイック選択「当日朝/昼/夕/夜」の時刻(0時からの分数)。 */
     val dueTimePresets: StateFlow<Map<DueTimeSlot, Int>> = _dueTimePresets
 
+    private val _postponeHighlightThreshold =
+        MutableStateFlow(PostponeCountSettings.getHighlightThreshold(application))
+    /** 先送り回数を強調表示する閾値(回)。 */
+    val postponeHighlightThreshold: StateFlow<Int> = _postponeHighlightThreshold
+
     private val _cloudBackupEnabled = MutableStateFlow(CloudBackupSettings.isEnabled(application))
     val cloudBackupEnabled: StateFlow<Boolean> = _cloudBackupEnabled
 
@@ -617,7 +622,9 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                     null
                 }
             }
-            val (current, updated) = tagMutex.withLock {
+            // 通知・詳細画面からの期限のずらし(TaskDueShifter)と読み込み→全列の書き込みを直列化し、その間に加算された
+            // 先送り回数・期限を古い値で上書きしないようにする(ロックの取得順は常にこの順)。
+            val (current, updated) = TaskDueShifter.mutex.withLock { tagMutex.withLock {
                 val base = taskDao.getById(task.id) ?: return@launch
                 val existingTagIds = taskTagDao.getAll().first().map { it.id }.toSet()
                 val edited = base.copy(
@@ -625,6 +632,17 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                     listId = edits.listId,
                     tagIds = TaskTags.format(TaskTags.parse(edits.tagIds).filter { it in existingTagIds }),
                     dueAt = edits.dueAt,
+                    // 未完了のタスクの期限を後ろへずらした場合は先送り回数を増やす。祝日・一時停止期間の自動補正
+                    // (withSkipApplied)による移動は数えないよう、ユーザーが入力した期限で判定する。期限の欄を
+                    // 変更していない(ダイアログを開いた時点のまま)保存や、不定期の日付の追加・削除に伴う期限の
+                    // 付け替え(予定日の先頭へ揃える)は先送りとみなさない(不定期は同じ日の時刻の後ろ倒しのみ数える)。
+                    postponeCount = if (edits.dueAt != task.dueAt &&
+                        isPostponeCountedForEdit(base.dueAt, edits.dueAt, edits.repeatRule)
+                    ) {
+                        base.postponeCountAfterDueChange(edits.dueAt)
+                    } else {
+                        base.postponeCount
+                    },
                     repeatRule = edits.repeatRule,
                     repeatDaysOfWeek = edits.repeatDaysOfWeek,
                     // 間隔は「完了後に繰り返す」の場合のみ保持し、他のルールへ切り替えたら破棄する。
@@ -667,7 +685,7 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 taskDao.update(edited)
                 base to edited
-            }
+            } }
             if (updated.dueAt != edits.dueAt && updated.dueAt != null) {
                 // 表示中の期限日時通知が残っていると、そのスヌーズで補正前の回の通知が再び出てしまうため消す
                 // (rescheduleTaskと同じ)。
@@ -1214,6 +1232,13 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
             "設定変更",
             "期限のクイック選択(${slot.label}): ${_dueTimePresets.value[slot]?.let(::formatMinuteOfDay).orEmpty()}"
         )
+    }
+
+    /** 先送り回数を強調表示する閾値を変更する。1〜99回の範囲に丸められる。 */
+    fun setPostponeHighlightThreshold(threshold: Int) {
+        PostponeCountSettings.setHighlightThreshold(appContext, threshold)
+        _postponeHighlightThreshold.value = PostponeCountSettings.getHighlightThreshold(appContext)
+        logOperation("設定変更", "先送り回数の強調表示: ${_postponeHighlightThreshold.value}回以上")
     }
 
     /**

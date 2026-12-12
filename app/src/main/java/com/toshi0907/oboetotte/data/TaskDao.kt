@@ -58,10 +58,13 @@ interface TaskDao {
     /**
      * 期限切れタスクのリスケ用。未完了かつ期限・繰り返しルールが読み込み時([expectedDueAt]/[expectedRepeatRule]。
      * NULLも`IS`で比較)のままで、不定期(`CUSTOM_DATES`)でない場合のみ期限だけを書き換える(完了処理・編集等と
-     * 並行しても他の列や新しい値を古い値で上書きしない)。更新した行数を返す。
+     * 並行しても他の列や新しい値を古い値で上書きしない)。期限を後ろへずらした場合は先送り回数([Task.postponeCount])も
+     * 1増やす。更新した行数を返す。
      */
     @Query(
-        "UPDATE tasks SET dueAt = :newDueAt " +
+        "UPDATE tasks SET dueAt = :newDueAt, " +
+            "postponeCount = postponeCount + " +
+            "CASE WHEN :newDueAt > :expectedDueAt AND postponeCount < 2147483647 THEN 1 ELSE 0 END " +
             "WHERE id = :taskId AND isDone = 0 AND dueAt = :expectedDueAt " +
             "AND repeatRule IS :expectedRepeatRule AND repeatRule IS NOT 'CUSTOM_DATES'"
     )

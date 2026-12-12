@@ -53,7 +53,11 @@ data class Task(
     val completedAt: Long? = null,
     // タグ(TaskTag.id)をカンマ区切り・昇順で保持する(TaskTagsで相互変換)。タグが無ければnull。
     // 詳細はdocs/architecture/task-tags.md。
-    val tagIds: String? = null
+    val tagIds: String? = null,
+    // 先送り回数(期限を後ろへずらした回数。Issue #159)。編集での後ろ倒し・リスケ・ワンタップ延期・通知からの延期で
+    // 1増やす(通知のスヌーズ・前倒しは数えない)。繰り返しタスクは次回分の生成時に0へ戻す。
+    // 詳細はdocs/architecture/postpone-count.md。
+    val postponeCount: Int = 0
 )
 
 /**
