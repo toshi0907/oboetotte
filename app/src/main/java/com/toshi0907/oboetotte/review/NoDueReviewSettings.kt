@@ -54,12 +54,17 @@ object NoDueReviewSettings {
     fun getNextTriggerAt(context: Context): Long? =
         prefs(context).let { if (it.contains(KEY_NEXT_TRIGGER_AT)) it.getLong(KEY_NEXT_TRIGGER_AT, 0L) else null }
 
-    fun setNextTriggerAt(context: Context, triggerAt: Long?) {
-        // 回の確保([NoDueReviewScheduler.claimOccurrence])の直後にプロセスが終了しても確保が失われないよう、
-        // 同期的に書き込む(呼び出しは受信処理・設定変更などの低頻度な箇所に限られる)。
-        prefs(context).edit().apply {
+    /**
+     * [sync]が`true`なら同期的に書き込み(`commit()`)、その成否を返す。回の確保
+     * ([NoDueReviewScheduler.claimOccurrence]、`Dispatchers.IO`上の受信処理)の直後にプロセスが終了しても
+     * 確保が失われないようにするため。メインスレッドから呼ばれる起動時・設定変更時は`false`(`apply()`。
+     * メモリ上の値は即時に反映されるため同一プロセス内の判定には影響しない)で、常に`true`を返す。
+     */
+    fun setNextTriggerAt(context: Context, triggerAt: Long?, sync: Boolean = false): Boolean {
+        val editor = prefs(context).edit().apply {
             if (triggerAt == null) remove(KEY_NEXT_TRIGGER_AT) else putLong(KEY_NEXT_TRIGGER_AT, triggerAt)
-        }.commit()
+        }
+        return if (sync) editor.commit() else { editor.apply(); true }
     }
 }
 

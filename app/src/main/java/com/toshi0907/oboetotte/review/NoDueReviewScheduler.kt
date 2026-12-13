@@ -4,6 +4,7 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import com.toshi0907.oboetotte.notification.ReminderScheduler
 import java.time.DayOfWeek
 import java.time.LocalTime
@@ -36,6 +37,8 @@ object NoDueReviewScheduler {
     // 呼ばれるため、保存済みの次回時刻の読み書きとアラームの予約を排他する。
     private val lock = Any()
 
+    private const val TAG = "NoDueReview"
+
     /**
      * 設定変更時・端末の時刻/タイムゾーン変更時に呼ぶ。現在時刻から次回の発火時刻を計算し直して予約する
      * (無効ならキャンセルする)。
@@ -54,15 +57,18 @@ object NoDueReviewScheduler {
     fun claimOccurrence(context: Context): Boolean = synchronized(lock) {
         val stored = NoDueReviewSettings.getNextTriggerAt(context)
         if (isHandled(stored, System.currentTimeMillis())) {
-            if (NoDueReviewSettings.isEnabled(context)) {
-                setAlarm(context, stored!!)
-            } else {
-                cancel(context)
-            }
+            // 重複。アラームの立て直しに失敗しても(権限の取り消し等)、通知しないという判定は変わらない。
+            runCatching {
+                if (NoDueReviewSettings.isEnabled(context)) setAlarm(context, stored!!) else cancel(context)
+            }.onFailure { Log.w(TAG, "見直し通知のアラームの立て直しに失敗しました", it) }
             false
         } else {
             // 無効化されていればキャンセルとして働く(通知の要否は呼び出し元が設定を見て判断する)。
-            scheduleNext(context, ZonedDateTime.now().plusSeconds(RESCHEDULE_MARGIN_SECONDS))
+            // 確保(次回時刻の保存)はアラームの予約より先に同期的に書き込むため、予約に失敗しても
+            // 確保は済んでおり、今回の回は通知する(次回はアプリ起動時のensureScheduledで立て直す)。
+            runCatching {
+                scheduleNext(context, ZonedDateTime.now().plusSeconds(RESCHEDULE_MARGIN_SECONDS), sync = true)
+            }.onFailure { Log.w(TAG, "見直し通知の翌週分の予約に失敗しました", it) }
             true
         }
     }
@@ -100,7 +106,8 @@ object NoDueReviewScheduler {
         NoDueReviewSettings.setNextTriggerAt(context, null)
     }
 
-    private fun scheduleNext(context: Context, from: ZonedDateTime) {
+    /** [sync]が`true`なら次回時刻を同期的に書き込む(受信処理の確保用。メインスレッドからは`false`で呼ぶ)。 */
+    private fun scheduleNext(context: Context, from: ZonedDateTime, sync: Boolean = false) {
         if (!NoDueReviewSettings.isEnabled(context)) {
             cancel(context)
             return
@@ -111,7 +118,9 @@ object NoDueReviewScheduler {
             hour = NoDueReviewSettings.getHour(context),
             minute = NoDueReviewSettings.getMinute(context)
         ).toInstant().toEpochMilli()
-        NoDueReviewSettings.setNextTriggerAt(context, triggerAt)
+        if (!NoDueReviewSettings.setNextTriggerAt(context, triggerAt, sync)) {
+            Log.w(TAG, "見直し通知の次回時刻の保存に失敗しました")
+        }
         setAlarm(context, triggerAt)
     }
 
