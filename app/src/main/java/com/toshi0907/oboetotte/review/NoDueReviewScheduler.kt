@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import com.toshi0907.oboetotte.notification.ReminderScheduler
 import java.time.DayOfWeek
+import java.time.LocalTime
 import java.time.ZonedDateTime
 import java.time.temporal.TemporalAdjusters
 
@@ -35,7 +36,11 @@ object NoDueReviewScheduler {
         scheduleNext(context, ZonedDateTime.now())
     }
 
-    /** [NoDueReviewReceiver]が発火後に呼ぶ。翌週分を予約する。 */
+    /**
+     * [NoDueReviewReceiver]が発火直後(通知処理の前)に呼ぶ。翌週分を予約し、その時刻を保存することで
+     * 今回の回を「処理済み」として確保する(古い時刻を読んだ[ensureScheduled]が直後に即時配信を
+     * 予約しても、[isAlreadyHandled]により二重に通知しない)。
+     */
     fun scheduleAfterFired(context: Context) {
         scheduleNext(context, ZonedDateTime.now().plusSeconds(RESCHEDULE_MARGIN_SECONDS))
     }
@@ -58,6 +63,16 @@ object NoDueReviewScheduler {
             nowMillis - stored <= MISSED_GRACE_MILLIS -> setAlarm(context, nowMillis)
             else -> reschedule(context)
         }
+    }
+
+    /**
+     * 今回の発火が既に処理済みの回の重複か。保存済みの次回時刻がまだ来ていなければ、今回の回は
+     * 先行する発火が[scheduleAfterFired]で確保済み(=重複)とみなす。正規の発火は予約時刻以降にしか
+     * 起きないため、正規の回で`true`になることはない。
+     */
+    fun isAlreadyHandled(context: Context): Boolean {
+        val stored = NoDueReviewSettings.getNextTriggerAt(context) ?: return false
+        return stored > System.currentTimeMillis()
     }
 
     fun cancel(context: Context) {
@@ -96,12 +111,12 @@ object NoDueReviewScheduler {
      * 既に過ぎていれば(ちょうど同時刻を含む)翌週分を返す。
      */
     fun nextTriggerAt(now: ZonedDateTime, dayOfWeek: DayOfWeek, hour: Int, minute: Int): ZonedDateTime {
-        val candidate = now.with(TemporalAdjusters.nextOrSame(dayOfWeek))
-            .withHour(hour)
-            .withMinute(minute)
-            .withSecond(0)
-            .withNano(0)
-        return if (candidate.isAfter(now)) candidate else candidate.plusWeeks(1)
+        // 夏時間の切り替えで存在しない時刻に当たった週の補正結果を翌週に持ち越さないよう、
+        // 候補は毎回「日付+設定時刻」からタイムゾーンを解決して組み立てる。
+        val time = LocalTime.of(hour, minute)
+        val date = now.toLocalDate().with(TemporalAdjusters.nextOrSame(dayOfWeek))
+        val candidate = ZonedDateTime.of(date, time, now.zone)
+        return if (candidate.isAfter(now)) candidate else ZonedDateTime.of(date.plusWeeks(1), time, now.zone)
     }
 
     // 宛先コンポーネントが専用のReceiverのため、他のPendingIntentとリクエストコードが一致しても衝突しない。

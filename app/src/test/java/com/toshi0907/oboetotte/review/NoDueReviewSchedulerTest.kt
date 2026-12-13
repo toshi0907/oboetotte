@@ -43,4 +43,15 @@ class NoDueReviewSchedulerTest {
         val now = at(2026, 12, 16, 9, 0)
         assertEquals(at(2026, 12, 21, 7, 0), NoDueReviewScheduler.nextTriggerAt(now, DayOfWeek.MONDAY, 7, 0))
     }
+
+    @Test
+    fun dstGapWeek_doesNotCarryAdjustedTimeIntoNextWeek() {
+        // America/New_Yorkでは2027-03-14(日)の02:30が夏時間開始で存在しない(03:30に補正される)。
+        val ny = ZoneId.of("America/New_York")
+        val now = ZonedDateTime.of(2027, 3, 14, 4, 0, 0, 0, ny)
+        assertEquals(
+            ZonedDateTime.of(2027, 3, 21, 2, 30, 0, 0, ny),
+            NoDueReviewScheduler.nextTriggerAt(now, DayOfWeek.SUNDAY, 2, 30)
+        )
+    }
 }

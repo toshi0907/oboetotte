@@ -357,6 +357,10 @@ class MainActivity : ComponentActivity() {
                     val noDueReview = pendingNoDueReview
                     LaunchedEffect(noDueReview) {
                         if (!noDueReview) return@LaunchedEffect
+                        // 先に届いていたタスク詳細を開く要求(DB読み直し中・表示待ち)は破棄し、
+                        // 後から古い詳細ダイアログが一覧の上に開かないようにする。
+                        pendingOpenTaskId = null
+                        openTaskRequest = null
                         // 期限なしタスクの見直し通知のタップ: リスト・タグの絞り込みを解除し、
                         // 表示フィルタを「期限なし」のみにした一覧を表示する。
                         taskViewModel.showOnlyNoDueTasks()

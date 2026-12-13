@@ -26,7 +26,7 @@ import kotlinx.coroutines.launch
  * [NoDueReviewScheduler]が予約した週次アラームを受け、期限なし・未完了のトップレベルタスクが
  * 1件以上あれば見直しを促す通知を表示する(0件なら通知しない)。通知のタップで
  * [MainActivity.noDueReviewIntent]により「期限なし」フィルタのみを適用したタスク一覧を開く。
- * 件数・成否にかかわらず、処理の最後に翌週分のアラームを予約し直す。
+ * 件数・成否にかかわらず、通知処理の前に翌週分のアラームを予約し直す(今回の回の確保を兼ねる)。
  */
 class NoDueReviewReceiver : BroadcastReceiver() {
 
@@ -34,21 +34,26 @@ class NoDueReviewReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
+                if (NoDueReviewScheduler.isAlreadyHandled(context)) {
+                    // 処理済みの回の重複(起動時の立て直しと発火が競合した場合)。通知せず、
+                    // 保存済みの次回時刻でアラームを予約し直すだけにする。
+                    NoDueReviewScheduler.ensureScheduled(context)
+                    return@launch
+                }
+                try {
+                    // 通知処理の前に翌週分を予約して今回の回を確保する(無効化されていればキャンセルとして働く)。
+                    NoDueReviewScheduler.scheduleAfterFired(context)
+                } catch (e: Exception) {
+                    Log.w(TAG, "期限なしタスクの見直し通知の再予約に失敗しました", e)
+                }
                 notifyIfNeeded(context)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // DBの入れ替え中(インポート等)の失敗でプロセスを落とさない。翌週分の予約は下で行う。
+                // DBの入れ替え中(インポート等)の失敗でプロセスを落とさない。
                 Log.w(TAG, "期限なしタスクの見直し通知に失敗しました", e)
             } finally {
-                try {
-                    // 無効化されていればキャンセルとして働く。
-                    NoDueReviewScheduler.scheduleAfterFired(context)
-                } catch (e: Exception) {
-                    Log.w(TAG, "期限なしタスクの見直し通知の再予約に失敗しました", e)
-                } finally {
-                    pendingResult.finish()
-                }
+                pendingResult.finish()
             }
         }
     }
@@ -57,7 +62,8 @@ class NoDueReviewReceiver : BroadcastReceiver() {
         if (NoDueReviewSettings.isEnabled(context)) {
             val db = AppDatabase.getInstance(context)
             val count = db.taskDao().countPendingTopLevelWithoutDueDate()
-            if (count > 0 && showNotification(context, count)) {
+            // 件数の取得中に設定で無効化された場合は通知しない。
+            if (count > 0 && NoDueReviewSettings.isEnabled(context) && showNotification(context, count)) {
                 db.notificationLogDao().insertAndTrim(
                     NotificationLog(
                         triggeredAt = System.currentTimeMillis(),
