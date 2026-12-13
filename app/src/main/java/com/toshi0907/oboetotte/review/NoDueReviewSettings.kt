@@ -55,9 +55,11 @@ object NoDueReviewSettings {
         prefs(context).let { if (it.contains(KEY_NEXT_TRIGGER_AT)) it.getLong(KEY_NEXT_TRIGGER_AT, 0L) else null }
 
     fun setNextTriggerAt(context: Context, triggerAt: Long?) {
+        // 回の確保([NoDueReviewScheduler.claimOccurrence])の直後にプロセスが終了しても確保が失われないよう、
+        // 同期的に書き込む(呼び出しは受信処理・設定変更などの低頻度な箇所に限られる)。
         prefs(context).edit().apply {
             if (triggerAt == null) remove(KEY_NEXT_TRIGGER_AT) else putLong(KEY_NEXT_TRIGGER_AT, triggerAt)
-        }.apply()
+        }.commit()
     }
 }
 

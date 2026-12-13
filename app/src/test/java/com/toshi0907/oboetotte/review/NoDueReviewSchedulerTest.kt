@@ -1,6 +1,8 @@
 package com.toshi0907.oboetotte.review
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.DayOfWeek
 import java.time.ZoneId
@@ -53,5 +55,23 @@ class NoDueReviewSchedulerTest {
             ZonedDateTime.of(2027, 3, 21, 2, 30, 0, 0, ny),
             NoDueReviewScheduler.nextTriggerAt(now, DayOfWeek.SUNDAY, 2, 30)
         )
+    }
+
+    @Test
+    fun isHandled_noStoredTime_isFalse() {
+        assertFalse(NoDueReviewScheduler.isHandled(null, 1_000L))
+    }
+
+    @Test
+    fun isHandled_storedTimeReached_isFalse() {
+        // 正規の発火(予約時刻ちょうど・以降)は未処理の回として通知する。
+        assertFalse(NoDueReviewScheduler.isHandled(1_000L, 1_000L))
+        assertFalse(NoDueReviewScheduler.isHandled(1_000L, 5_000L))
+    }
+
+    @Test
+    fun isHandled_storedTimeInFuture_isTrue() {
+        // 先行する発火が翌週分を確保済みの状態で届いた発火(起動時の即時配信と競合した場合など)は重複として扱う。
+        assertTrue(NoDueReviewScheduler.isHandled(10_000L, 5_000L))
     }
 }

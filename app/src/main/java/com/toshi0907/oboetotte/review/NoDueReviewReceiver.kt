@@ -34,19 +34,16 @@ class NoDueReviewReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                if (NoDueReviewScheduler.isAlreadyHandled(context)) {
-                    // 処理済みの回の重複(起動時の立て直しと発火が競合した場合)。通知せず、
-                    // 保存済みの次回時刻でアラームを予約し直すだけにする。
-                    NoDueReviewScheduler.ensureScheduled(context)
-                    return@launch
-                }
-                try {
-                    // 通知処理の前に翌週分を予約して今回の回を確保する(無効化されていればキャンセルとして働く)。
-                    NoDueReviewScheduler.scheduleAfterFired(context)
+                // 通知処理の前に、処理済みかの判定と翌週分の予約(今回の回の確保)を排他的にまとめて行う。
+                // 処理済みの回の重複(起動時の立て直しや別の発火と競合した場合)であれば通知しない。
+                val claimed = try {
+                    NoDueReviewScheduler.claimOccurrence(context)
                 } catch (e: Exception) {
+                    // 予約に失敗しても今回の回の通知は行う(次回はアプリ起動時のensureScheduledで立て直す)。
                     Log.w(TAG, "期限なしタスクの見直し通知の再予約に失敗しました", e)
+                    true
                 }
-                notifyIfNeeded(context)
+                if (claimed) notifyIfNeeded(context)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
