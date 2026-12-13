@@ -896,22 +896,28 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * カメラで撮影した写真([AttachmentStorage.createCameraFile]で作った一時ファイル[photo])を添付する。
-     * 表示用のファイル名は追加した時刻から`IMG_yyyyMMdd_HHmmss.jpg`とし、一時ファイルは成否にかかわらず
-     * コピー後に削除する。
+     * 表示用のファイル名は追加した時刻から`IMG_yyyyMMdd_HHmmss`(拡張子は実際の画像形式から決める)とし、
+     * 添付できた場合のみ一時ファイルを削除する。空き容量不足等で添付できなかった場合は一時ファイルを残して
+     * [onFailed]を(メインスレッドで)呼ぶ(呼び出し元が確認ダイアログを出し直して再試行できるようにするため)。
      */
-    fun addCapturedPhoto(task: Task, photo: File) {
-        val fileName = "IMG_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".jpg"
-        addAttachmentFrom(task) { compressImages ->
-            try {
-                AttachmentStorage.copyCameraPhotoToStorage(appContext, photo, fileName, compressImages)
-            } finally {
+    fun addCapturedPhoto(task: Task, photo: File, onFailed: () -> Unit) {
+        val baseName = "IMG_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        addAttachmentFrom(task, onFailed) { compressImages ->
+            AttachmentStorage.copyCameraPhotoToStorage(appContext, photo, baseName, compressImages)?.also {
                 if (AttachmentStorage.isCameraFile(appContext, photo)) photo.delete()
             }
         }
     }
 
-    /** [copy](`Dispatchers.IO`上で呼ぶ。引数は画像を縮小するか)で保存したファイルを[task]の添付として登録する。 */
-    private fun addAttachmentFrom(task: Task, copy: (compressImages: Boolean) -> AttachmentStorage.CopiedFile?) {
+    /**
+     * [copy](`Dispatchers.IO`上で呼ぶ。引数は画像を縮小するか)で保存したファイルを[task]の添付として登録する。
+     * コピーできなかった場合は理由をToast表示して[onFailed]を呼ぶ。
+     */
+    private fun addAttachmentFrom(
+        task: Task,
+        onFailed: () -> Unit = {},
+        copy: (compressImages: Boolean) -> AttachmentStorage.CopiedFile?
+    ) {
         viewModelScope.launch {
             val copied = try {
                 withContext(Dispatchers.IO) {
@@ -919,6 +925,7 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } catch (e: StorageLimitException) {
                 Toast.makeText(appContext, "ファイルを添付できませんでした。${e.message}", Toast.LENGTH_LONG).show()
+                onFailed()
                 return@launch
             } catch (e: CancellationException) {
                 throw e
@@ -928,6 +935,7 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (copied == null) {
                 Toast.makeText(appContext, "ファイルを添付できませんでした", Toast.LENGTH_LONG).show()
+                onFailed()
                 return@launch
             }
             val groupId = task.attachmentGroupId()

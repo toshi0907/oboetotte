@@ -532,182 +532,187 @@ class MainActivity : ComponentActivity() {
                             onSave = taskViewModel::saveChecklistTemplate
                         )
                     ) {
-                        when (currentScreen) {
-                            MainScreen.Tasks -> TaskScreen(
-                                tasks = tasks,
-                                allTasks = allTasks,
-                                lists = lists,
-                                selectedListId = selectedListId,
-                                onSelectList = taskViewModel::selectList,
-                                selectedTagId = selectedTagId,
-                                onSelectTag = taskViewModel::selectTag,
-                                showCompleted = showCompleted,
-                                onSetShowCompleted = taskViewModel::setShowCompleted,
-                                activeDisplayFilters = activeDisplayFilters,
-                                onToggleDisplayFilter = taskViewModel::toggleDisplayFilter,
-                                onAddTask = taskViewModel::addTask,
-                                onToggleDone = taskViewModel::toggleDone,
-                                onUpdateTask = taskViewModel::updateTask,
-                                onRescheduleTask = taskViewModel::rescheduleTask,
-                                onPostponeTask = taskViewModel::postponeTask,
-                                onDeleteTask = taskViewModel::deleteTask,
-                                onAddSubtask = taskViewModel::addSubtask,
-                                onToggleChecklistItem = taskViewModel::toggleChecklistItem,
-                                savedLocations = savedLocations,
-                                vibrationPatterns = vibrationPatterns,
-                                allAttachments = attachments,
-                                operationLogsForTaskGroup = taskViewModel::operationLogsForTaskGroup,
-                                onAddAttachment = taskViewModel::addAttachment,
-                                onAddCapturedPhoto = taskViewModel::addCapturedPhoto,
-                                onDeleteAttachment = taskViewModel::deleteAttachment,
-                                showExactAlarmBanner = !exactAlarmPermissionGranted,
-                                onRequestExactAlarmPermission = {
-                                    val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
-                                        data = Uri.parse("package:$packageName")
-                                    }
-                                    startActivity(intent)
-                                },
-                                locationPermissionGranted = locationPermissionGranted,
-                                onRequestLocationSettings = {
-                                    val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                                        data = Uri.fromParts("package", packageName, null)
-                                    }
-                                    startActivity(intent)
-                                },
-                                updateCheckResult = updateCheckResult,
-                                isDownloadingUpdate = isDownloadingUpdate,
-                                onDownloadUpdate = ::downloadAndInstallUpdate,
-                                onOpenSettings = { currentScreen = MainScreen.Settings },
-                                openTaskRequest = openTaskRequest,
-                                onOpenTaskRequestHandled = { openTaskRequest = null },
-                                showTaskListRequest = showTaskListRequest,
-                                onShowTaskListRequestHandled = { showTaskListRequest = null },
-                                modifier = Modifier.padding(innerPadding)
-                            )
-                            MainScreen.Settings -> SettingsScreen(
-                                lists = lists,
-                                onAddList = taskViewModel::addList,
-                                onRenameList = taskViewModel::renameList,
-                                onDeleteList = taskViewModel::deleteList,
-                                tags = tags,
-                                onAddTag = taskViewModel::addTag,
-                                onRenameTag = taskViewModel::renameTag,
-                                onDeleteTag = taskViewModel::deleteTag,
-                                savedLocations = savedLocations,
-                                onAddSavedLocation = taskViewModel::addSavedLocation,
-                                onUpdateSavedLocation = taskViewModel::updateSavedLocation,
-                                onDeleteSavedLocation = taskViewModel::deleteSavedLocation,
-                                checklistTemplates = checklistTemplates,
-                                onSaveChecklistTemplate = taskViewModel::upsertChecklistTemplate,
-                                onDeleteChecklistTemplate = taskViewModel::deleteChecklistTemplate,
-                                vibrationPatterns = vibrationPatterns,
-                                onAddVibrationPattern = taskViewModel::addVibrationPattern,
-                                onUpdateVibrationPattern = taskViewModel::updateVibrationPattern,
-                                onDeleteVibrationPattern = taskViewModel::deleteVibrationPattern,
-                                onPreviewVibrationPattern = taskViewModel::previewVibrationPattern,
-                                allTasks = allTasks,
-                                notificationLogs = notificationLogs,
-                                locationUpdateLogs = locationUpdateLogs,
-                                locationTrackingIntervalMinutes = locationTrackingIntervalMinutes,
-                                onSetLocationTrackingIntervalMinutes = taskViewModel::setLocationTrackingIntervalMinutes,
-                                onSendTestNotification = {
-                                    val scheduled = ReminderScheduler.scheduleTestNotification(context)
-                                    OperationLogger.logAsync(
-                                        context,
-                                        OperationLogSource.APP,
-                                        "テスト通知",
-                                        if (scheduled) "送信予約" else "権限が無いため送信できず"
-                                    )
-                                    val message = if (scheduled) {
-                                        "${ReminderScheduler.TEST_DELAY_SECONDS}秒後にテスト通知が届きます"
-                                    } else {
-                                        "「アラームとリマインダー」の権限が無いため送信できません"
-                                    }
-                                    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-                                },
-                                onExportRequested = {
-                                    val zoned = ZonedDateTime.now()
-                                    val fileName = "oboetotte_backup_%04d%02d%02d_%02d%02d%02d.zip".format(
-                                        zoned.year, zoned.monthValue, zoned.dayOfMonth,
-                                        zoned.hour, zoned.minute, zoned.second
-                                    )
-                                    exportBackupLauncher.launch(fileName)
-                                },
-                                onImportRequested = {
-                                    // ZIP(添付あり)・旧形式のプレーンJSON(添付なし)の両方を受け付ける。
-                                    // 実際の形式判定はBackupManager.import側でマジックナンバーを見て行う。
-                                    importBackupLauncher.launch(arrayOf("*/*"))
-                                },
-                                cloudBackupEnabled = cloudBackupEnabled,
-                                onSetCloudBackupEnabled = taskViewModel::setCloudBackupEnabled,
-                                cloudBackupFolderUri = cloudBackupFolderUri,
-                                onSelectCloudBackupFolder = { selectCloudBackupFolderLauncher.launch(null) },
-                                cloudBackupRetentionCount = cloudBackupRetentionCount,
-                                onSetCloudBackupRetentionCount = taskViewModel::setCloudBackupRetentionCount,
-                                cloudBackupHour = cloudBackupHour,
-                                cloudBackupMinute = cloudBackupMinute,
-                                onSetCloudBackupTime = taskViewModel::setCloudBackupTime,
-                                dueTimePresets = dueTimePresets,
-                                onSetDueTimePreset = taskViewModel::setDueTimePreset,
-                                postponeHighlightThreshold = postponeHighlightThreshold,
-                                onSetPostponeHighlightThreshold = taskViewModel::setPostponeHighlightThreshold,
-                                compressImagesEnabled = compressImagesEnabled,
-                                onSetCompressImagesEnabled = taskViewModel::setCompressImagesEnabled,
-                                completedTaskCleanupEnabled = completedTaskCleanupEnabled,
-                                onSetCompletedTaskCleanupEnabled = taskViewModel::setCompletedTaskCleanupEnabled,
-                                completedTaskCleanupRetentionDays = completedTaskCleanupRetentionDays,
-                                onSetCompletedTaskCleanupRetentionDays = taskViewModel::setCompletedTaskCleanupRetentionDays,
-                                noDueReviewEnabled = noDueReviewEnabled,
-                                onSetNoDueReviewEnabled = taskViewModel::setNoDueReviewEnabled,
-                                noDueReviewDayOfWeek = noDueReviewDayOfWeek,
-                                onSetNoDueReviewDayOfWeek = taskViewModel::setNoDueReviewDayOfWeek,
-                                noDueReviewHour = noDueReviewHour,
-                                noDueReviewMinute = noDueReviewMinute,
-                                onSetNoDueReviewTime = taskViewModel::setNoDueReviewTime,
-                                cloudBackupLastBackupAt = cloudBackupLastBackupAt,
-                                cloudBackupLastResult = cloudBackupLastResult,
-                                cloudBackupLastError = cloudBackupLastError,
-                                cloudBackupRunning = cloudBackupRunning,
-                                onExportAnonymizedRequested = {
-                                    val zoned = ZonedDateTime.now()
-                                    val fileName = "${AnonymizedBackup.MANUAL_FILE_PREFIX}%04d%02d%02d_%02d%02d%02d.json".format(
-                                        zoned.year, zoned.monthValue, zoned.dayOfMonth,
-                                        zoned.hour, zoned.minute, zoned.second
-                                    )
-                                    exportAnonymizedBackupLauncher.launch(fileName)
-                                },
-                                anonymizedBackupEnabled = anonymizedBackupEnabled,
-                                onSetAnonymizedBackupEnabled = taskViewModel::setAnonymizedBackupEnabled,
-                                anonymizedBackupLastAt = anonymizedBackupLastAt,
-                                anonymizedBackupLastResult = anonymizedBackupLastResult,
-                                anonymizedBackupLastError = anonymizedBackupLastError,
-                                onRunCloudBackupNow = {
-                                    taskViewModel.runCloudBackupNow { success ->
-                                        val message = if (success) "バックアップしました" else "バックアップに失敗しました"
+                        CameraAttachmentHost(
+                            allTasks = allTasks,
+                            onAddCapturedPhoto = taskViewModel::addCapturedPhoto
+                        ) { onLaunchCamera ->
+                            when (currentScreen) {
+                                MainScreen.Tasks -> TaskScreen(
+                                    tasks = tasks,
+                                    allTasks = allTasks,
+                                    lists = lists,
+                                    selectedListId = selectedListId,
+                                    onSelectList = taskViewModel::selectList,
+                                    selectedTagId = selectedTagId,
+                                    onSelectTag = taskViewModel::selectTag,
+                                    showCompleted = showCompleted,
+                                    onSetShowCompleted = taskViewModel::setShowCompleted,
+                                    activeDisplayFilters = activeDisplayFilters,
+                                    onToggleDisplayFilter = taskViewModel::toggleDisplayFilter,
+                                    onAddTask = taskViewModel::addTask,
+                                    onToggleDone = taskViewModel::toggleDone,
+                                    onUpdateTask = taskViewModel::updateTask,
+                                    onRescheduleTask = taskViewModel::rescheduleTask,
+                                    onPostponeTask = taskViewModel::postponeTask,
+                                    onDeleteTask = taskViewModel::deleteTask,
+                                    onAddSubtask = taskViewModel::addSubtask,
+                                    onToggleChecklistItem = taskViewModel::toggleChecklistItem,
+                                    savedLocations = savedLocations,
+                                    vibrationPatterns = vibrationPatterns,
+                                    allAttachments = attachments,
+                                    operationLogsForTaskGroup = taskViewModel::operationLogsForTaskGroup,
+                                    onAddAttachment = taskViewModel::addAttachment,
+                                    onLaunchCamera = onLaunchCamera,
+                                    onDeleteAttachment = taskViewModel::deleteAttachment,
+                                    showExactAlarmBanner = !exactAlarmPermissionGranted,
+                                    onRequestExactAlarmPermission = {
+                                        val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                                            data = Uri.parse("package:$packageName")
+                                        }
+                                        startActivity(intent)
+                                    },
+                                    locationPermissionGranted = locationPermissionGranted,
+                                    onRequestLocationSettings = {
+                                        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                            data = Uri.fromParts("package", packageName, null)
+                                        }
+                                        startActivity(intent)
+                                    },
+                                    updateCheckResult = updateCheckResult,
+                                    isDownloadingUpdate = isDownloadingUpdate,
+                                    onDownloadUpdate = ::downloadAndInstallUpdate,
+                                    onOpenSettings = { currentScreen = MainScreen.Settings },
+                                    openTaskRequest = openTaskRequest,
+                                    onOpenTaskRequestHandled = { openTaskRequest = null },
+                                    showTaskListRequest = showTaskListRequest,
+                                    onShowTaskListRequestHandled = { showTaskListRequest = null },
+                                    modifier = Modifier.padding(innerPadding)
+                                )
+                                MainScreen.Settings -> SettingsScreen(
+                                    lists = lists,
+                                    onAddList = taskViewModel::addList,
+                                    onRenameList = taskViewModel::renameList,
+                                    onDeleteList = taskViewModel::deleteList,
+                                    tags = tags,
+                                    onAddTag = taskViewModel::addTag,
+                                    onRenameTag = taskViewModel::renameTag,
+                                    onDeleteTag = taskViewModel::deleteTag,
+                                    savedLocations = savedLocations,
+                                    onAddSavedLocation = taskViewModel::addSavedLocation,
+                                    onUpdateSavedLocation = taskViewModel::updateSavedLocation,
+                                    onDeleteSavedLocation = taskViewModel::deleteSavedLocation,
+                                    checklistTemplates = checklistTemplates,
+                                    onSaveChecklistTemplate = taskViewModel::upsertChecklistTemplate,
+                                    onDeleteChecklistTemplate = taskViewModel::deleteChecklistTemplate,
+                                    vibrationPatterns = vibrationPatterns,
+                                    onAddVibrationPattern = taskViewModel::addVibrationPattern,
+                                    onUpdateVibrationPattern = taskViewModel::updateVibrationPattern,
+                                    onDeleteVibrationPattern = taskViewModel::deleteVibrationPattern,
+                                    onPreviewVibrationPattern = taskViewModel::previewVibrationPattern,
+                                    allTasks = allTasks,
+                                    notificationLogs = notificationLogs,
+                                    locationUpdateLogs = locationUpdateLogs,
+                                    locationTrackingIntervalMinutes = locationTrackingIntervalMinutes,
+                                    onSetLocationTrackingIntervalMinutes = taskViewModel::setLocationTrackingIntervalMinutes,
+                                    onSendTestNotification = {
+                                        val scheduled = ReminderScheduler.scheduleTestNotification(context)
+                                        OperationLogger.logAsync(
+                                            context,
+                                            OperationLogSource.APP,
+                                            "テスト通知",
+                                            if (scheduled) "送信予約" else "権限が無いため送信できず"
+                                        )
+                                        val message = if (scheduled) {
+                                            "${ReminderScheduler.TEST_DELAY_SECONDS}秒後にテスト通知が届きます"
+                                        } else {
+                                            "「アラームとリマインダー」の権限が無いため送信できません"
+                                        }
                                         Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-                                    }
-                                },
-                                updateCheckResult = updateCheckResult,
-                                updateLastCheckedAt = updateLastCheckedAt,
-                                isDownloadingUpdate = isDownloadingUpdate,
-                                onCheckForUpdate = {
-                                    OperationLogger.logAsync(context, OperationLogSource.APP, "更新を確認")
-                                    checkForUpdate()
-                                },
-                                onDownloadUpdate = ::downloadAndInstallUpdate,
-                                holidayData = holidayData,
-                                holidayRefreshing = holidayRefreshing,
-                                onRefreshHolidays = taskViewModel::refreshHolidays,
-                                onOpenOperationLogs = { currentScreen = MainScreen.OperationLog },
-                                onBack = { currentScreen = MainScreen.Tasks },
-                                modifier = Modifier.padding(innerPadding)
-                            )
-                            MainScreen.OperationLog -> OperationLogScreen(
-                                logs = operationLogs,
-                                onClear = taskViewModel::clearOperationLogs,
-                                onBack = { currentScreen = MainScreen.Settings },
-                                modifier = Modifier.padding(innerPadding)
-                            )
+                                    },
+                                    onExportRequested = {
+                                        val zoned = ZonedDateTime.now()
+                                        val fileName = "oboetotte_backup_%04d%02d%02d_%02d%02d%02d.zip".format(
+                                            zoned.year, zoned.monthValue, zoned.dayOfMonth,
+                                            zoned.hour, zoned.minute, zoned.second
+                                        )
+                                        exportBackupLauncher.launch(fileName)
+                                    },
+                                    onImportRequested = {
+                                        // ZIP(添付あり)・旧形式のプレーンJSON(添付なし)の両方を受け付ける。
+                                        // 実際の形式判定はBackupManager.import側でマジックナンバーを見て行う。
+                                        importBackupLauncher.launch(arrayOf("*/*"))
+                                    },
+                                    cloudBackupEnabled = cloudBackupEnabled,
+                                    onSetCloudBackupEnabled = taskViewModel::setCloudBackupEnabled,
+                                    cloudBackupFolderUri = cloudBackupFolderUri,
+                                    onSelectCloudBackupFolder = { selectCloudBackupFolderLauncher.launch(null) },
+                                    cloudBackupRetentionCount = cloudBackupRetentionCount,
+                                    onSetCloudBackupRetentionCount = taskViewModel::setCloudBackupRetentionCount,
+                                    cloudBackupHour = cloudBackupHour,
+                                    cloudBackupMinute = cloudBackupMinute,
+                                    onSetCloudBackupTime = taskViewModel::setCloudBackupTime,
+                                    dueTimePresets = dueTimePresets,
+                                    onSetDueTimePreset = taskViewModel::setDueTimePreset,
+                                    postponeHighlightThreshold = postponeHighlightThreshold,
+                                    onSetPostponeHighlightThreshold = taskViewModel::setPostponeHighlightThreshold,
+                                    compressImagesEnabled = compressImagesEnabled,
+                                    onSetCompressImagesEnabled = taskViewModel::setCompressImagesEnabled,
+                                    completedTaskCleanupEnabled = completedTaskCleanupEnabled,
+                                    onSetCompletedTaskCleanupEnabled = taskViewModel::setCompletedTaskCleanupEnabled,
+                                    completedTaskCleanupRetentionDays = completedTaskCleanupRetentionDays,
+                                    onSetCompletedTaskCleanupRetentionDays = taskViewModel::setCompletedTaskCleanupRetentionDays,
+                                    noDueReviewEnabled = noDueReviewEnabled,
+                                    onSetNoDueReviewEnabled = taskViewModel::setNoDueReviewEnabled,
+                                    noDueReviewDayOfWeek = noDueReviewDayOfWeek,
+                                    onSetNoDueReviewDayOfWeek = taskViewModel::setNoDueReviewDayOfWeek,
+                                    noDueReviewHour = noDueReviewHour,
+                                    noDueReviewMinute = noDueReviewMinute,
+                                    onSetNoDueReviewTime = taskViewModel::setNoDueReviewTime,
+                                    cloudBackupLastBackupAt = cloudBackupLastBackupAt,
+                                    cloudBackupLastResult = cloudBackupLastResult,
+                                    cloudBackupLastError = cloudBackupLastError,
+                                    cloudBackupRunning = cloudBackupRunning,
+                                    onExportAnonymizedRequested = {
+                                        val zoned = ZonedDateTime.now()
+                                        val fileName = "${AnonymizedBackup.MANUAL_FILE_PREFIX}%04d%02d%02d_%02d%02d%02d.json".format(
+                                            zoned.year, zoned.monthValue, zoned.dayOfMonth,
+                                            zoned.hour, zoned.minute, zoned.second
+                                        )
+                                        exportAnonymizedBackupLauncher.launch(fileName)
+                                    },
+                                    anonymizedBackupEnabled = anonymizedBackupEnabled,
+                                    onSetAnonymizedBackupEnabled = taskViewModel::setAnonymizedBackupEnabled,
+                                    anonymizedBackupLastAt = anonymizedBackupLastAt,
+                                    anonymizedBackupLastResult = anonymizedBackupLastResult,
+                                    anonymizedBackupLastError = anonymizedBackupLastError,
+                                    onRunCloudBackupNow = {
+                                        taskViewModel.runCloudBackupNow { success ->
+                                            val message = if (success) "バックアップしました" else "バックアップに失敗しました"
+                                            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                    updateCheckResult = updateCheckResult,
+                                    updateLastCheckedAt = updateLastCheckedAt,
+                                    isDownloadingUpdate = isDownloadingUpdate,
+                                    onCheckForUpdate = {
+                                        OperationLogger.logAsync(context, OperationLogSource.APP, "更新を確認")
+                                        checkForUpdate()
+                                    },
+                                    onDownloadUpdate = ::downloadAndInstallUpdate,
+                                    holidayData = holidayData,
+                                    holidayRefreshing = holidayRefreshing,
+                                    onRefreshHolidays = taskViewModel::refreshHolidays,
+                                    onOpenOperationLogs = { currentScreen = MainScreen.OperationLog },
+                                    onBack = { currentScreen = MainScreen.Tasks },
+                                    modifier = Modifier.padding(innerPadding)
+                                )
+                                MainScreen.OperationLog -> OperationLogScreen(
+                                    logs = operationLogs,
+                                    onClear = taskViewModel::clearOperationLogs,
+                                    onBack = { currentScreen = MainScreen.Settings },
+                                    modifier = Modifier.padding(innerPadding)
+                                )
+                            }
                         }
                     }
                 }
@@ -986,7 +991,7 @@ fun TaskScreen(
     allAttachments: List<TaskAttachment> = emptyList(),
     operationLogsForTaskGroup: (Long) -> Flow<List<OperationLog>> = { flowOf(emptyList()) },
     onAddAttachment: (Task, Uri) -> Unit = { _, _ -> },
-    onAddCapturedPhoto: (Task, File) -> Unit = { _, _ -> },
+    onLaunchCamera: (Task) -> Unit = {},
     onDeleteAttachment: (TaskAttachment) -> Unit = {},
     showExactAlarmBanner: Boolean = false,
     onRequestExactAlarmPermission: () -> Unit = {},
@@ -1281,7 +1286,7 @@ fun TaskScreen(
                 onRescheduleTask = onRescheduleTask,
                 onPostponeTask = onPostponeTask,
                 onAddAttachment = onAddAttachment,
-                onAddCapturedPhoto = onAddCapturedPhoto,
+                onLaunchCamera = onLaunchCamera,
                 onDeleteAttachment = onDeleteAttachment,
                 onDismiss = { viewingTask = null }
             )
@@ -1304,7 +1309,7 @@ fun TaskScreen(
             onAddSubtask = onAddSubtask,
             onToggleDone = toggleDoneWithConfirmation,
             onAddAttachment = onAddAttachment,
-            onAddCapturedPhoto = onAddCapturedPhoto,
+            onLaunchCamera = onLaunchCamera,
             onDeleteAttachment = onDeleteAttachment,
             onDismiss = { addedTask = null }
         )
@@ -1834,7 +1839,7 @@ fun TaskDetailDialog(
     onRescheduleTask: (Task, RescheduleOption) -> Unit = { _, _ -> },
     onPostponeTask: (Task, PostponeOption) -> Unit = { _, _ -> },
     onAddAttachment: (Task, Uri) -> Unit = { _, _ -> },
-    onAddCapturedPhoto: (Task, File) -> Unit = { _, _ -> },
+    onLaunchCamera: (Task) -> Unit = {},
     onDeleteAttachment: (TaskAttachment) -> Unit = {},
     onDismiss: () -> Unit
 ) {
@@ -2082,7 +2087,7 @@ fun TaskDetailDialog(
             onAddSubtask = onAddSubtask,
             onToggleDone = onToggleDone,
             onAddAttachment = onAddAttachment,
-            onAddCapturedPhoto = onAddCapturedPhoto,
+            onLaunchCamera = onLaunchCamera,
             onDeleteAttachment = onDeleteAttachment,
             onDismiss = { editing = false }
         )
@@ -2104,7 +2109,7 @@ fun TaskDetailDialog(
             onRescheduleTask = onRescheduleTask,
             onPostponeTask = onPostponeTask,
             onAddAttachment = onAddAttachment,
-            onAddCapturedPhoto = onAddCapturedPhoto,
+            onLaunchCamera = onLaunchCamera,
             onDeleteAttachment = onDeleteAttachment,
             onDismiss = { nestedViewTask = null }
         )
@@ -4078,7 +4083,7 @@ fun EditTaskDialog(
     onAddSubtask: (Task, String) -> Unit,
     onToggleDone: (Task) -> Unit,
     onAddAttachment: (Task, Uri) -> Unit = { _, _ -> },
-    onAddCapturedPhoto: (Task, File) -> Unit = { _, _ -> },
+    onLaunchCamera: (Task) -> Unit = {},
     onDeleteAttachment: (TaskAttachment) -> Unit = {},
     onDismiss: () -> Unit
 ) {
@@ -4091,34 +4096,6 @@ fun EditTaskDialog(
         ActivityResultContracts.PickMultipleVisualMedia()
     ) { uris -> uris.forEach { onAddAttachment(task, it) } }
     var showAttachmentSourceDialog by remember { mutableStateOf(false) }
-    // カメラアプリに撮影させている一時ファイルのパス(撮影中にActivityが再生成されても結果を受け取れるよう保存する)。
-    var pendingCameraPath by rememberSaveable { mutableStateOf<String?>(null) }
-    // 撮影済みで、添付するか撮り直すかの確認待ちの一時ファイルのパス。
-    var capturedPhotoPath by rememberSaveable { mutableStateOf<String?>(null) }
-    val cameraLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.TakePicture()
-    ) { success ->
-        val path = pendingCameraPath ?: return@rememberLauncherForActivityResult
-        pendingCameraPath = null
-        val photo = File(path)
-        if (success && photo.length() > 0) {
-            capturedPhotoPath = path
-        } else {
-            // 撮影をキャンセルした場合(空のまま返るカメラアプリもある)は一時ファイルを残さない。
-            photo.delete()
-        }
-    }
-    val launchCamera: () -> Unit = {
-        val photo = AttachmentStorage.createCameraFile(context)
-        pendingCameraPath = photo.absolutePath
-        try {
-            cameraLauncher.launch(AttachmentStorage.cameraUri(context, photo))
-        } catch (e: ActivityNotFoundException) {
-            pendingCameraPath = null
-            photo.delete()
-            Toast.makeText(context, "カメラアプリが見つかりません", Toast.LENGTH_SHORT).show()
-        }
-    }
     var title by remember(task.id) { mutableStateOf(task.title) }
     var listId by remember(task.id) { mutableStateOf(task.listId) }
     val tags = LocalTaskTags.current
@@ -5137,7 +5114,7 @@ fun EditTaskDialog(
             onAddSubtask = onAddSubtask,
             onToggleDone = onToggleDone,
             onAddAttachment = onAddAttachment,
-            onAddCapturedPhoto = onAddCapturedPhoto,
+            onLaunchCamera = onLaunchCamera,
             onDeleteAttachment = onDeleteAttachment,
             onDismiss = { nestedTask = null }
         )
@@ -5197,7 +5174,7 @@ fun EditTaskDialog(
                     }
                     TextButton(onClick = {
                         showAttachmentSourceDialog = false
-                        launchCamera()
+                        onLaunchCamera(task)
                     }) {
                         Text("カメラを起動")
                     }
@@ -5210,22 +5187,101 @@ fun EditTaskDialog(
             }
         )
     }
+}
 
-    capturedPhotoPath?.let { path ->
+/**
+ * 添付ファイルの「カメラを起動」で、カメラアプリでの撮影→確認ダイアログ→添付までを扱う。
+ * 編集ダイアログ等は撮影中にActivityが再生成される(回転・メモリ不足によるプロセス終了)と閉じてしまうため、
+ * 撮影結果を確実に受け取れるよう、常に表示される画面のルートで撮影用のランチャーと状態(対象タスクのidと
+ * 一時ファイルのパス。`rememberSaveable`で保存)を持つ。[content]には撮影を開始する関数を渡す。
+ */
+@Composable
+private fun CameraAttachmentHost(
+    allTasks: List<Task>,
+    onAddCapturedPhoto: (task: Task, photo: File, onFailed: () -> Unit) -> Unit,
+    content: @Composable (onLaunchCamera: (Task) -> Unit) -> Unit
+) {
+    val context = LocalContext.current
+    // カメラアプリに撮影させている一時ファイルと、その撮影の対象タスク。
+    var pendingTaskId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var pendingPath by rememberSaveable { mutableStateOf<String?>(null) }
+    // 撮影済みで、添付するか撮り直すかの確認待ちの一時ファイルと、その対象タスク。
+    var capturedTaskId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var capturedPath by rememberSaveable { mutableStateOf<String?>(null) }
+    val cameraLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.TakePicture()
+    ) { success ->
+        val path = pendingPath ?: return@rememberLauncherForActivityResult
+        val taskId = pendingTaskId
+        pendingPath = null
+        pendingTaskId = null
         val photo = File(path)
+        if (success && taskId != null && photo.length() > 0) {
+            capturedTaskId = taskId
+            capturedPath = path
+        } else {
+            // 撮影をキャンセルした場合(空のまま返るカメラアプリもある)は一時ファイルを残さない。
+            photo.delete()
+        }
+    }
+    val launchCamera: (Long) -> Unit = { taskId ->
+        var photo: File? = null
+        try {
+            val created = AttachmentStorage.createCameraFile(context)
+            photo = created
+            pendingTaskId = taskId
+            pendingPath = created.absolutePath
+            cameraLauncher.launch(AttachmentStorage.cameraUri(context, created))
+        } catch (e: ActivityNotFoundException) {
+            pendingTaskId = null
+            pendingPath = null
+            photo?.delete()
+            Toast.makeText(context, "カメラアプリが見つかりません", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            // 一時ファイルを作れない(空き容量不足等)場合もアプリを落とさない。
+            pendingTaskId = null
+            pendingPath = null
+            photo?.delete()
+            Toast.makeText(context, "カメラを起動できませんでした", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    content { task -> launchCamera(task.id) }
+
+    val path = capturedPath
+    val taskId = capturedTaskId
+    if (path != null && taskId != null) {
+        val photo = File(path)
+        val clear = {
+            capturedPath = null
+            capturedTaskId = null
+        }
         CapturedPhotoConfirmDialog(
             photo = photo,
             onAdd = {
-                capturedPhotoPath = null
-                onAddCapturedPhoto(task, photo)
+                clear()
+                val task = allTasks.find { it.id == taskId }
+                if (task == null) {
+                    // 確認中に対象のタスクが削除された場合。
+                    photo.delete()
+                    Toast.makeText(context, "対象のタスクが見つからないため添付できませんでした", Toast.LENGTH_LONG).show()
+                } else {
+                    onAddCapturedPhoto(task, photo) {
+                        // 空き容量不足等で添付できなかった場合は写真を残し、確認ダイアログを出し直して再試行できるようにする。
+                        if (photo.exists()) {
+                            capturedTaskId = taskId
+                            capturedPath = path
+                        }
+                    }
+                }
             },
             onRetake = {
-                capturedPhotoPath = null
+                clear()
                 photo.delete()
-                launchCamera()
+                launchCamera(taskId)
             },
             onCancel = {
-                capturedPhotoPath = null
+                clear()
                 photo.delete()
             }
         )

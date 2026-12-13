@@ -3,6 +3,7 @@ package com.toshi0907.oboetotte.attachment
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
@@ -84,16 +85,35 @@ object AttachmentStorage {
     /**
      * カメラで撮影した一時ファイル[photo]([createCameraFile]で作ったもの)を添付ファイルとして端末内に
      * コピーする。[photo]が撮影用の一時ディレクトリ直下のファイルでない場合はコピーせずnullを返す。
+     * 表示用のファイル名は[baseName]に実際の画像形式の拡張子を付けたもの(`ACTION_IMAGE_CAPTURE`の出力は
+     * 通常JPEGだが、HEIF等で保存するカメラアプリもあるため、ファイルの中身から判定する)。
      * [photo]自体は削除しないため、呼び出し元が後片付けする。サイズ上限・画像の縮小は[copyToStorage]と同じ。
      */
     fun copyCameraPhotoToStorage(
         context: Context,
         photo: File,
-        fileName: String,
+        baseName: String,
         compressImages: Boolean = false
     ): CopiedFile? {
         if (!isCameraFile(context, photo) || !photo.isFile) return null
-        return storeStream(context, fileName, compressImages, { CAMERA_MIME_TYPE }) { photo.inputStream() }
+        val (mimeType, extension) = cameraPhotoType(photo)
+        return storeStream(context, "$baseName.$extension", compressImages, { mimeType }) { photo.inputStream() }
+    }
+
+    /** 撮影した写真のMIMEタイプと拡張子。判定できない形式はJPEGとみなす。 */
+    private fun cameraPhotoType(photo: File): Pair<String, String> {
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        try {
+            BitmapFactory.decodeFile(photo.path, options)
+        } catch (e: Exception) {
+            // 判定できない場合はJPEGとみなす。
+        }
+        return when (options.outMimeType?.lowercase()) {
+            "image/heic", "image/heif" -> "image/heic" to "heic"
+            "image/png" -> "image/png" to "png"
+            "image/webp" -> "image/webp" to "webp"
+            else -> CAMERA_MIME_TYPE to "jpg"
+        }
     }
 
     /**
