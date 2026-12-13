@@ -23,7 +23,7 @@ interface TaskDao {
 
     /**
      * 期限なし・未完了のトップレベルタスクの件数。期限なしタスクの見直し通知
-     * ([com.toshi0907.oboetotte.notification.NoDueReviewReceiver])が使う。一覧の「期限なし」フィルタと
+     * ([com.toshi0907.oboetotte.review.NoDueReviewReceiver])が使う。一覧の「期限なし」フィルタと
      * 同じくトップレベルのタスクのみを数える(サブタスクは親ごと表示されるため数えない)。
      */
     @Query("SELECT COUNT(*) FROM tasks WHERE dueAt IS NULL AND isDone = 0 AND parentTaskId IS NULL")

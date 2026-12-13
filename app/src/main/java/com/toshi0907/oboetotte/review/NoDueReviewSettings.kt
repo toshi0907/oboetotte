@@ -19,6 +19,7 @@ object NoDueReviewSettings {
     private const val KEY_DAY_OF_WEEK = "day_of_week"
     private const val KEY_HOUR = "hour"
     private const val KEY_MINUTE = "minute"
+    private const val KEY_NEXT_TRIGGER_AT = "next_trigger_at"
 
     private fun prefs(context: Context): SharedPreferences =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -47,6 +48,16 @@ object NoDueReviewSettings {
             .putInt(KEY_HOUR, hour.coerceIn(0, 23))
             .putInt(KEY_MINUTE, minute.coerceIn(0, 59))
             .apply()
+    }
+
+    /** [NoDueReviewScheduler]が予約中の次回発火時刻(エポックミリ秒)。未予約なら`null`。 */
+    fun getNextTriggerAt(context: Context): Long? =
+        prefs(context).let { if (it.contains(KEY_NEXT_TRIGGER_AT)) it.getLong(KEY_NEXT_TRIGGER_AT, 0L) else null }
+
+    fun setNextTriggerAt(context: Context, triggerAt: Long?) {
+        prefs(context).edit().apply {
+            if (triggerAt == null) remove(KEY_NEXT_TRIGGER_AT) else putLong(KEY_NEXT_TRIGGER_AT, triggerAt)
+        }.apply()
     }
 }
 

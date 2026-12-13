@@ -564,7 +564,7 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * 期限なしタスクの見直し通知([com.toshi0907.oboetotte.notification.NoDueReviewReceiver])の
+     * 期限なしタスクの見直し通知([com.toshi0907.oboetotte.review.NoDueReviewReceiver])の
      * タップ時に呼ぶ。リスト・タグの絞り込みを「すべて」に戻し、表示フィルタを「期限なし」のみにする
      * (通知の件数と一覧の表示件数を一致させるため)。
      */
@@ -1251,7 +1251,7 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
         NoDueReviewSettings.setEnabled(appContext, enabled)
         _noDueReviewEnabled.value = enabled
         logOperation("設定変更", "期限なしタスクの見直し通知: ${if (enabled) "有効" else "無効"}")
-        NoDueReviewScheduler.schedule(appContext)
+        NoDueReviewScheduler.reschedule(appContext)
     }
 
     /** 見直し通知の曜日を変更する。有効化中なら次回のアラームを新しい設定で予約し直す。 */
@@ -1259,7 +1259,7 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
         NoDueReviewSettings.setDayOfWeek(appContext, dayOfWeek)
         _noDueReviewDayOfWeek.value = NoDueReviewSettings.getDayOfWeek(appContext)
         logOperation("設定変更", "期限なしタスクの見直し通知の曜日: ${dayOfWeek.japaneseLabel}曜日")
-        NoDueReviewScheduler.schedule(appContext)
+        NoDueReviewScheduler.reschedule(appContext)
     }
 
     /** 見直し通知の時刻を変更する。有効化中なら次回のアラームを新しい設定で予約し直す。 */
@@ -1271,7 +1271,7 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
             "設定変更",
             "期限なしタスクの見直し通知の時刻: %02d:%02d".format(_noDueReviewHour.value, _noDueReviewMinute.value)
         )
-        NoDueReviewScheduler.schedule(appContext)
+        NoDueReviewScheduler.reschedule(appContext)
     }
 
     /**

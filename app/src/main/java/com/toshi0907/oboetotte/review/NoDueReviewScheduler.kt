@@ -12,30 +12,76 @@ import java.time.temporal.TemporalAdjusters
 /**
  * 期限なしタスクの週次見直し通知([NoDueReviewReceiver])のアラーム管理。指定した曜日・時刻に
  * なるべく正確に届けるため、期限日時リマインダー([ReminderScheduler])と同じく[AlarmManager]を使い、
- * 発火のたびに[NoDueReviewReceiver]が翌週分を[schedule]し直す(1回きりのアラームを毎週立て直す方式)。
+ * 発火のたびに[NoDueReviewReceiver]が翌週分を予約し直す(1回きりのアラームを毎週立て直す方式)。
  * 「アラームとリマインダー」の権限が無い場合は、正確なアラームの代わりに不正確なアラーム
  * ([AlarmManager.setAndAllowWhileIdle])で予約する(多少遅れても届く方を優先する)。
  *
- * 呼び出し元: 設定変更時([com.toshi0907.oboetotte.TaskViewModel])・アプリ起動時
- * ([com.toshi0907.oboetotte.MainActivity]。強制停止等でアラームが消えた場合の保険)・
- * 端末再起動時([com.toshi0907.oboetotte.notification.BootReceiver])。
+ * 予約した発火時刻は[NoDueReviewSettings.setNextTriggerAt]に保存しておき、アプリ起動時・端末再起動時の
+ * [ensureScheduled]はその時刻のまま予約し直す(起動のたびに次回時刻を計算し直すと、発火直前・
+ * 発火時刻を過ぎたが配信が遅れている間に起動した場合に、今週分を翌週分で上書きして取りこぼすため)。
  */
 object NoDueReviewScheduler {
-    /** 早めに発火した場合でも同じ週に二重に通知しないよう、次回時刻はこの分だけ先の時点から探す。 */
+    /** 発火後の再予約で同じ回を二重に予約しないよう、次回時刻はこの分だけ先の時点から探す。 */
     private const val RESCHEDULE_MARGIN_SECONDS = 60L
 
-    /** 設定が有効なら次回の見直し時刻にアラームを予約し、無効ならキャンセルする。 */
-    fun schedule(context: Context) {
+    /** 保存済みの発火時刻を過ぎていても、この時間以内であれば取りこぼした回として直ちに配信する。 */
+    private const val MISSED_GRACE_MILLIS = 24L * 60 * 60 * 1000
+
+    /**
+     * 設定変更時・端末の時刻/タイムゾーン変更時に呼ぶ。現在時刻から次回の発火時刻を計算し直して予約する
+     * (無効ならキャンセルする)。
+     */
+    fun reschedule(context: Context) {
+        scheduleNext(context, ZonedDateTime.now())
+    }
+
+    /** [NoDueReviewReceiver]が発火後に呼ぶ。翌週分を予約する。 */
+    fun scheduleAfterFired(context: Context) {
+        scheduleNext(context, ZonedDateTime.now().plusSeconds(RESCHEDULE_MARGIN_SECONDS))
+    }
+
+    /**
+     * アプリ起動時・端末再起動時に呼ぶ保険。保存済みの発火時刻が未来ならその時刻で予約し直し、
+     * 過ぎていれば(端末の電源断や配信遅延で未配信)[MISSED_GRACE_MILLIS]以内なら直ちに配信、
+     * それより古ければ次回分を計算し直す。
+     */
+    fun ensureScheduled(context: Context) {
+        if (!NoDueReviewSettings.isEnabled(context)) {
+            cancel(context)
+            return
+        }
+        val stored = NoDueReviewSettings.getNextTriggerAt(context)
+        val nowMillis = System.currentTimeMillis()
+        when {
+            stored == null -> reschedule(context)
+            stored > nowMillis -> setAlarm(context, stored)
+            nowMillis - stored <= MISSED_GRACE_MILLIS -> setAlarm(context, nowMillis)
+            else -> reschedule(context)
+        }
+    }
+
+    fun cancel(context: Context) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        alarmManager.cancel(pendingIntent(context))
+        NoDueReviewSettings.setNextTriggerAt(context, null)
+    }
+
+    private fun scheduleNext(context: Context, from: ZonedDateTime) {
         if (!NoDueReviewSettings.isEnabled(context)) {
             cancel(context)
             return
         }
         val triggerAt = nextTriggerAt(
-            now = ZonedDateTime.now().plusSeconds(RESCHEDULE_MARGIN_SECONDS),
+            now = from,
             dayOfWeek = NoDueReviewSettings.getDayOfWeek(context),
             hour = NoDueReviewSettings.getHour(context),
             minute = NoDueReviewSettings.getMinute(context)
         ).toInstant().toEpochMilli()
+        NoDueReviewSettings.setNextTriggerAt(context, triggerAt)
+        setAlarm(context, triggerAt)
+    }
+
+    private fun setAlarm(context: Context, triggerAt: Long) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val pendingIntent = pendingIntent(context)
         if (ReminderScheduler.canScheduleExactAlarms(context)) {
@@ -43,11 +89,6 @@ object NoDueReviewScheduler {
         } else {
             alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pendingIntent)
         }
-    }
-
-    fun cancel(context: Context) {
-        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        alarmManager.cancel(pendingIntent(context))
     }
 
     /**

@@ -440,8 +440,9 @@ class MainActivity : ComponentActivity() {
                     }
                     LaunchedEffect(Unit) {
                         // 期限なしタスクの週次見直し通知が有効なら、アラームが確実に予約されているよう
-                        // 起動のたびに立て直す(強制停止等でアラームが消えた場合の保険。無効ならキャンセルのみ)。
-                        NoDueReviewScheduler.schedule(context)
+                        // 起動のたびに保存済みの発火時刻で立て直す(強制停止等でアラームが消えた場合の保険。
+                        // 無効ならキャンセルのみ)。
+                        NoDueReviewScheduler.ensureScheduled(context)
                     }
                     LaunchedEffect(Unit) {
                         // しばらく操作が無く記録時の自動削除が走っていない場合に備え、起動のたびに

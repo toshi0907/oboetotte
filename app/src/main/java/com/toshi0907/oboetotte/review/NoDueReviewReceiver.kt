@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.util.Log
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -16,6 +17,7 @@ import com.toshi0907.oboetotte.MainActivity
 import com.toshi0907.oboetotte.R
 import com.toshi0907.oboetotte.data.AppDatabase
 import com.toshi0907.oboetotte.data.NotificationLog
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -24,7 +26,7 @@ import kotlinx.coroutines.launch
  * [NoDueReviewScheduler]が予約した週次アラームを受け、期限なし・未完了のトップレベルタスクが
  * 1件以上あれば見直しを促す通知を表示する(0件なら通知しない)。通知のタップで
  * [MainActivity.noDueReviewIntent]により「期限なし」フィルタのみを適用したタスク一覧を開く。
- * 件数にかかわらず、処理の最後に翌週分のアラームを予約し直す。
+ * 件数・成否にかかわらず、処理の最後に翌週分のアラームを予約し直す。
  */
 class NoDueReviewReceiver : BroadcastReceiver() {
 
@@ -32,23 +34,37 @@ class NoDueReviewReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                if (NoDueReviewSettings.isEnabled(context)) {
-                    val db = AppDatabase.getInstance(context)
-                    val count = db.taskDao().countPendingTopLevelWithoutDueDate()
-                    if (count > 0 && showNotification(context, count)) {
-                        db.notificationLogDao().insertAndTrim(
-                            NotificationLog(
-                                triggeredAt = System.currentTimeMillis(),
-                                taskTitle = "期限なしタスクの見直し(${count}件)",
-                                triggerCondition = "週次の見直し"
-                            )
-                        )
-                    }
-                }
+                notifyIfNeeded(context)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // DBの入れ替え中(インポート等)の失敗でプロセスを落とさない。翌週分の予約は下で行う。
+                Log.w(TAG, "期限なしタスクの見直し通知に失敗しました", e)
             } finally {
-                // 無効化されていればscheduleがキャンセルとして働く。
-                NoDueReviewScheduler.schedule(context)
-                pendingResult.finish()
+                try {
+                    // 無効化されていればキャンセルとして働く。
+                    NoDueReviewScheduler.scheduleAfterFired(context)
+                } catch (e: Exception) {
+                    Log.w(TAG, "期限なしタスクの見直し通知の再予約に失敗しました", e)
+                } finally {
+                    pendingResult.finish()
+                }
+            }
+        }
+    }
+
+    private suspend fun notifyIfNeeded(context: Context) {
+        if (NoDueReviewSettings.isEnabled(context)) {
+            val db = AppDatabase.getInstance(context)
+            val count = db.taskDao().countPendingTopLevelWithoutDueDate()
+            if (count > 0 && showNotification(context, count)) {
+                db.notificationLogDao().insertAndTrim(
+                    NotificationLog(
+                        triggeredAt = System.currentTimeMillis(),
+                        taskTitle = "期限なしタスクの見直し(${count}件)",
+                        triggerCondition = "週次の見直し"
+                    )
+                )
             }
         }
     }
@@ -102,6 +118,7 @@ class NoDueReviewReceiver : BroadcastReceiver() {
     }
 
     companion object {
+        private const val TAG = "NoDueReview"
         private const val CHANNEL_ID = "no_due_review"
 
         // タスクの通知(タグ付き・ID=taskId)と衝突しないよう専用のタグを付ける。
