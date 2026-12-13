@@ -3,8 +3,8 @@ package com.toshi0907.oboetotte.attachment
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
-import android.media.ExifInterface
 import android.util.Log
+import androidx.exifinterface.media.ExifInterface
 import java.io.DataInputStream
 import java.io.EOFException
 import java.io.File
@@ -135,7 +135,11 @@ object ImageCompressor {
         return if (sameFormat) fileName else fileName.substring(0, dot + 1) + format.extension
     }
 
-    /** アニメーションWebP(VP8Xのアニメーションフラグ)またはアニメーションPNG(IDATより前のacTLチャンク)か。 */
+    /**
+     * アニメーションWebP(VP8Xのアニメーションフラグ)またはアニメーションPNG(IDATより前のacTLチャンク)か。
+     * PNGでIDATより前のチャンクを[MAX_PNG_CHUNKS_TO_SCAN]個調べても判定できなかった場合は、アニメーションの
+     * 可能性を否定できないためtrue(縮小しない)とする。
+     */
     internal fun isAnimated(input: InputStream): Boolean {
         val data = DataInputStream(input)
         val header = ByteArray(12)
@@ -177,7 +181,7 @@ object ImageCompressor {
             length = next.uInt(0)
             type = next.ascii(4, 4)
         }
-        return false
+        return true
     }
 
     private const val MAX_PNG_CHUNKS_TO_SCAN = 64
@@ -204,6 +208,8 @@ object ImageCompressor {
         ((this[offset].toLong() and 0xFF) shl 24) or ((this[offset + 1].toLong() and 0xFF) shl 16) or
             ((this[offset + 2].toLong() and 0xFF) shl 8) or (this[offset + 3].toLong() and 0xFF)
 
+    // androidx版のExifInterfaceを使う(フレームワーク版はAndroid 10以前でPNG・WebPのEXIFを読めず、
+    // 向きを反映できないまま縮小してしまうため)。
     private fun readOrientation(file: File): Int = try {
         ExifInterface(file.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
     } catch (e: Exception) {

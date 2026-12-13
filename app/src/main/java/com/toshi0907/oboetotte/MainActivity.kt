@@ -4516,8 +4516,26 @@ fun EditTaskDialog(
                         onDelete = { onDeleteAttachment(attachment) }
                     )
                 }
-                TextButton(onClick = { showAttachmentSourceDialog = true }) {
+                // 保持件数の変更が未保存のまま追加すると、保存済みの(表示と異なる)件数で古い添付が削除されてしまうため、
+                // 変更を保存するまで追加できないようにする。
+                val displayedKeepCount = if (repeatRule != null && keepLatestAttachments) {
+                    AttachmentRetention.parseKeepCount(attachmentKeepCountInput)
+                } else {
+                    null
+                }
+                val keepCountUnsaved = displayedKeepCount != task.attachmentKeepCount
+                TextButton(
+                    onClick = { showAttachmentSourceDialog = true },
+                    enabled = !keepCountUnsaved
+                ) {
                     Text("ファイルを追加")
+                }
+                if (keepCountUnsaved) {
+                    Text(
+                        text = "保持の設定を変更したため、保存してから追加してください",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
                 if (repeatRule != null) {
                     // 繰り返しシリーズ全体で共有する添付ファイルの保持件数。新しい添付を追加したときに、

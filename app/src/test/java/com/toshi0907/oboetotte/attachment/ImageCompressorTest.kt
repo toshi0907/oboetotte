@@ -78,6 +78,19 @@ class ImageCompressorTest {
     }
 
     @Test
+    fun isAnimated_pngScanLimit() {
+        val ancillary62 = Array(62) { "tEXt" }
+        val ancillary63 = Array(63) { "tEXt" }
+        // 調べる範囲内のacTLは検出する。
+        assertTrue(ImageCompressor.isAnimated(ByteArrayInputStream(pngWithChunks("IHDR", *ancillary62, "acTL", "IDAT"))))
+        // 範囲を超えて判定できない場合も、アニメーションの可能性があるためtrue(縮小しない)。
+        assertTrue(ImageCompressor.isAnimated(ByteArrayInputStream(pngWithChunks("IHDR", *ancillary63, "acTL", "IDAT"))))
+        assertTrue(ImageCompressor.isAnimated(ByteArrayInputStream(pngWithChunks("IHDR", *ancillary63, "IDAT"))))
+        // 範囲内でIDATに達すれば静止画。
+        assertFalse(ImageCompressor.isAnimated(ByteArrayInputStream(pngWithChunks("IHDR", *ancillary62, "IDAT"))))
+    }
+
+    @Test
     fun isAnimated_detectsAnimatedWebp() {
         assertTrue(ImageCompressor.isAnimated(ByteArrayInputStream(webp("VP8X", 0x02))))
         assertFalse(ImageCompressor.isAnimated(ByteArrayInputStream(webp("VP8X", 0x10))))

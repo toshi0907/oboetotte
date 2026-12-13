@@ -693,11 +693,14 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                         edits.pauseEndDate != base.pauseEndDate
                     if (skipRelatedChanged) withSkipApplied(edited) else edited
                 }
-                taskDao.update(edited)
-                // 添付ファイルの保持件数はシリーズ単位の設定のため、過去の完了済み分を含む全インスタンスへ反映する。
-                // (値が変わっていなくても、インスタンス間で食い違っていた場合に揃えるため常に書き込む。)
-                if (edited.repeatRule != null || base.attachmentKeepCount != null) {
-                    taskDao.updateAttachmentKeepCountForGroup(edited.attachmentGroupId(), edited.attachmentKeepCount)
+                // 添付ファイルの保持件数はシリーズ単位の設定のため、過去の完了済み分を含む全インスタンスへ反映する
+                // (値が変わっていなくても、インスタンス間で食い違っていた場合に揃えるため常に書き込む)。途中で
+                // キャンセルされて編集したインスタンスだけが更新された状態にならないよう、1トランザクションで行う。
+                appDatabase.withTransaction {
+                    taskDao.update(edited)
+                    if (edited.repeatRule != null || base.attachmentKeepCount != null) {
+                        taskDao.updateAttachmentKeepCountForGroup(edited.attachmentGroupId(), edited.attachmentKeepCount)
+                    }
                 }
                 base to edited
             } }

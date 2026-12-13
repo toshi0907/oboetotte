@@ -2,6 +2,7 @@ package com.toshi0907.oboetotte
 
 import android.content.Context
 import androidx.core.app.NotificationManagerCompat
+import androidx.room.withTransaction
 import com.toshi0907.oboetotte.data.AppDatabase
 import com.toshi0907.oboetotte.data.Task
 import com.toshi0907.oboetotte.data.attachmentGroupId
@@ -86,8 +87,6 @@ object TaskCompletion {
                 checklist = Checklist.resetChecks(latestChecklist),
                 // タグも同様に、詳細画面以外(タグ削除等)で更新されている可能性があるためDBの最新値を引き継ぐ。
                 tagIds = latest.tagIds,
-                // 添付ファイルの保持件数もシリーズ全体へ別途反映されるため、DBの最新値を引き継ぐ。
-                attachmentKeepCount = latest.attachmentKeepCount,
                 // 不定期の日付は、次回の期限より前(消化済み)の分を除いて引き継ぐ。
                 repeatDates = if (rule == RepeatRule.CUSTOM_DATES) {
                     val nextDate = Instant.ofEpochMilli(computedNextDueAt).atZone(ZoneId.systemDefault()).toLocalDate()
@@ -106,15 +105,15 @@ object TaskCompletion {
                     next
                 }
             }
-            val newId = taskDao.insert(nextTask)
-            // latestを読んでから次回分を挿入するまでの間に編集画面でシリーズの添付保持件数が変更されると、次回分だけ
-            // 古い値になる(保持件数は最も新しいインスタンスの値を使うため変更が無効になる)。シリーズ全体へ反映済みの
-            // 完了分の値を読み直し、食い違っていれば次回分を含むシリーズ全体を揃える。
-            val keepCountNow = taskDao.getById(task.id)?.attachmentKeepCount
-            if (keepCountNow != nextTask.attachmentKeepCount) {
-                taskDao.updateAttachmentKeepCountForGroup(nextTask.attachmentGroupId(), keepCountNow)
+            // 添付の保持件数は、編集画面での変更(TaskViewModel.updateTaskがシリーズ全体へ1トランザクションで反映)と
+            // 食い違わないよう、完了分の値の読み直しと次回分の挿入を1トランザクションで行う。SQLiteの書き込みは直列化
+            // されるため、編集が先なら新しい値を引き継ぎ、後なら編集の一括更新が挿入済みの次回分にも及ぶ。古い値の
+            // 次回分が一時的にでも見える状態(それを基に添付が削除されうる)は生じない。
+            val inserted = AppDatabase.getInstance(context).withTransaction {
+                val keepCount = taskDao.getById(task.id)?.attachmentKeepCount
+                val toInsert = nextTask.copy(attachmentKeepCount = keepCount)
+                toInsert.copy(id = taskDao.insert(toInsert))
             }
-            val inserted = nextTask.copy(id = newId, attachmentKeepCount = keepCountNow)
             ReminderScheduler.schedule(context, inserted)
             LocationReminderManager.register(context, inserted)
             nextDueAt = inserted.dueAt

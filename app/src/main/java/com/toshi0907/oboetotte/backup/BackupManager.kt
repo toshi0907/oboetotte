@@ -430,9 +430,13 @@ object BackupManager {
                 // キーの無い旧形式(nullを含む)は0回。範囲外の値はIntの範囲へ丸める(getIntの桁あふれを避ける)。
                 postponeCount = obj.optLong("postponeCount", 0L).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
                 // キーの無い旧形式(nullを含む)は「すべて保持」。繰り返しなしのタスクや範囲外の値も同様。
+                // 小数(99.9等)を切り捨てて範囲内として受け入れないよう、整数値の場合のみ採用する。
                 attachmentKeepCount = AttachmentRetention.normalizeKeepCount(
-                    if (obj.isNull("attachmentKeepCount")) null else obj.optLong("attachmentKeepCount", 0L)
-                        .coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
+                    (obj.opt("attachmentKeepCount") as? Number)
+                        ?.takeIf { it is Int || it is Long }
+                        ?.toLong()
+                        ?.takeIf { it in AttachmentRetention.MIN_KEEP_COUNT..AttachmentRetention.MAX_KEEP_COUNT }
+                        ?.toInt(),
                     if (obj.isNull("repeatRule")) null else obj.optString("repeatRule")
                 ),
                 // キーの無い旧形式はnull。バックアップに含まれないタグのIDは取り除く。
