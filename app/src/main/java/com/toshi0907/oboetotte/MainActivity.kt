@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -102,6 +103,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.semantics.Role
@@ -120,6 +122,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.Lifecycle
@@ -127,6 +130,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.lifecycleScope
 import com.toshi0907.oboetotte.attachment.AttachmentRetention
 import com.toshi0907.oboetotte.attachment.AttachmentStorage
+import com.toshi0907.oboetotte.attachment.ImageCompressor
 import com.toshi0907.oboetotte.attachment.StorageLimitException
 import com.toshi0907.oboetotte.backup.AnonymizedBackup
 import com.toshi0907.oboetotte.backup.AnonymizedBackupImportException
@@ -554,6 +558,7 @@ class MainActivity : ComponentActivity() {
                                 allAttachments = attachments,
                                 operationLogsForTaskGroup = taskViewModel::operationLogsForTaskGroup,
                                 onAddAttachment = taskViewModel::addAttachment,
+                                onAddCapturedPhoto = taskViewModel::addCapturedPhoto,
                                 onDeleteAttachment = taskViewModel::deleteAttachment,
                                 showExactAlarmBanner = !exactAlarmPermissionGranted,
                                 onRequestExactAlarmPermission = {
@@ -981,6 +986,7 @@ fun TaskScreen(
     allAttachments: List<TaskAttachment> = emptyList(),
     operationLogsForTaskGroup: (Long) -> Flow<List<OperationLog>> = { flowOf(emptyList()) },
     onAddAttachment: (Task, Uri) -> Unit = { _, _ -> },
+    onAddCapturedPhoto: (Task, File) -> Unit = { _, _ -> },
     onDeleteAttachment: (TaskAttachment) -> Unit = {},
     showExactAlarmBanner: Boolean = false,
     onRequestExactAlarmPermission: () -> Unit = {},
@@ -1275,6 +1281,7 @@ fun TaskScreen(
                 onRescheduleTask = onRescheduleTask,
                 onPostponeTask = onPostponeTask,
                 onAddAttachment = onAddAttachment,
+                onAddCapturedPhoto = onAddCapturedPhoto,
                 onDeleteAttachment = onDeleteAttachment,
                 onDismiss = { viewingTask = null }
             )
@@ -1297,6 +1304,7 @@ fun TaskScreen(
             onAddSubtask = onAddSubtask,
             onToggleDone = toggleDoneWithConfirmation,
             onAddAttachment = onAddAttachment,
+            onAddCapturedPhoto = onAddCapturedPhoto,
             onDeleteAttachment = onDeleteAttachment,
             onDismiss = { addedTask = null }
         )
@@ -1826,6 +1834,7 @@ fun TaskDetailDialog(
     onRescheduleTask: (Task, RescheduleOption) -> Unit = { _, _ -> },
     onPostponeTask: (Task, PostponeOption) -> Unit = { _, _ -> },
     onAddAttachment: (Task, Uri) -> Unit = { _, _ -> },
+    onAddCapturedPhoto: (Task, File) -> Unit = { _, _ -> },
     onDeleteAttachment: (TaskAttachment) -> Unit = {},
     onDismiss: () -> Unit
 ) {
@@ -2073,6 +2082,7 @@ fun TaskDetailDialog(
             onAddSubtask = onAddSubtask,
             onToggleDone = onToggleDone,
             onAddAttachment = onAddAttachment,
+            onAddCapturedPhoto = onAddCapturedPhoto,
             onDeleteAttachment = onDeleteAttachment,
             onDismiss = { editing = false }
         )
@@ -2094,6 +2104,7 @@ fun TaskDetailDialog(
             onRescheduleTask = onRescheduleTask,
             onPostponeTask = onPostponeTask,
             onAddAttachment = onAddAttachment,
+            onAddCapturedPhoto = onAddCapturedPhoto,
             onDeleteAttachment = onDeleteAttachment,
             onDismiss = { nestedViewTask = null }
         )
@@ -4067,6 +4078,7 @@ fun EditTaskDialog(
     onAddSubtask: (Task, String) -> Unit,
     onToggleDone: (Task) -> Unit,
     onAddAttachment: (Task, Uri) -> Unit = { _, _ -> },
+    onAddCapturedPhoto: (Task, File) -> Unit = { _, _ -> },
     onDeleteAttachment: (TaskAttachment) -> Unit = {},
     onDismiss: () -> Unit
 ) {
@@ -4079,6 +4091,34 @@ fun EditTaskDialog(
         ActivityResultContracts.PickMultipleVisualMedia()
     ) { uris -> uris.forEach { onAddAttachment(task, it) } }
     var showAttachmentSourceDialog by remember { mutableStateOf(false) }
+    // カメラアプリに撮影させている一時ファイルのパス(撮影中にActivityが再生成されても結果を受け取れるよう保存する)。
+    var pendingCameraPath by rememberSaveable { mutableStateOf<String?>(null) }
+    // 撮影済みで、添付するか撮り直すかの確認待ちの一時ファイルのパス。
+    var capturedPhotoPath by rememberSaveable { mutableStateOf<String?>(null) }
+    val cameraLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.TakePicture()
+    ) { success ->
+        val path = pendingCameraPath ?: return@rememberLauncherForActivityResult
+        pendingCameraPath = null
+        val photo = File(path)
+        if (success && photo.length() > 0) {
+            capturedPhotoPath = path
+        } else {
+            // 撮影をキャンセルした場合(空のまま返るカメラアプリもある)は一時ファイルを残さない。
+            photo.delete()
+        }
+    }
+    val launchCamera: () -> Unit = {
+        val photo = AttachmentStorage.createCameraFile(context)
+        pendingCameraPath = photo.absolutePath
+        try {
+            cameraLauncher.launch(AttachmentStorage.cameraUri(context, photo))
+        } catch (e: ActivityNotFoundException) {
+            pendingCameraPath = null
+            photo.delete()
+            Toast.makeText(context, "カメラアプリが見つかりません", Toast.LENGTH_SHORT).show()
+        }
+    }
     var title by remember(task.id) { mutableStateOf(task.title) }
     var listId by remember(task.id) { mutableStateOf(task.listId) }
     val tags = LocalTaskTags.current
@@ -5097,6 +5137,7 @@ fun EditTaskDialog(
             onAddSubtask = onAddSubtask,
             onToggleDone = onToggleDone,
             onAddAttachment = onAddAttachment,
+            onAddCapturedPhoto = onAddCapturedPhoto,
             onDeleteAttachment = onDeleteAttachment,
             onDismiss = { nestedTask = null }
         )
@@ -5154,6 +5195,12 @@ fun EditTaskDialog(
                     }) {
                         Text("写真から選択")
                     }
+                    TextButton(onClick = {
+                        showAttachmentSourceDialog = false
+                        launchCamera()
+                    }) {
+                        Text("カメラを起動")
+                    }
                 }
             },
             confirmButton = {
@@ -5163,6 +5210,80 @@ fun EditTaskDialog(
             }
         )
     }
+
+    capturedPhotoPath?.let { path ->
+        val photo = File(path)
+        CapturedPhotoConfirmDialog(
+            photo = photo,
+            onAdd = {
+                capturedPhotoPath = null
+                onAddCapturedPhoto(task, photo)
+            },
+            onRetake = {
+                capturedPhotoPath = null
+                photo.delete()
+                launchCamera()
+            },
+            onCancel = {
+                capturedPhotoPath = null
+                photo.delete()
+            }
+        )
+    }
+}
+
+/**
+ * カメラで撮影した写真[photo]をプレビュー表示し、添付するか撮り直すかを確認するダイアログ。
+ * 誤操作で写真を捨てないよう、ダイアログの外側のタップでは閉じない(戻る操作は「キャンセル」と同じ)。
+ */
+@Composable
+private fun CapturedPhotoConfirmDialog(
+    photo: File,
+    onAdd: () -> Unit,
+    onRetake: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val bitmap by produceState<Bitmap?>(initialValue = null, photo.absolutePath) {
+        value = withContext(Dispatchers.IO) { ImageCompressor.decodeOrientedPreview(photo, maxSize = 1080) }
+    }
+    AlertDialog(
+        onDismissRequest = onCancel,
+        properties = DialogProperties(dismissOnClickOutside = false),
+        title = { Text("撮影した写真") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val current = bitmap
+                if (current != null) {
+                    Image(
+                        bitmap = current.asImageBitmap(),
+                        contentDescription = "撮影した写真",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 400.dp)
+                    )
+                } else {
+                    Text("読み込み中…")
+                }
+                Text("この写真を添付しますか?")
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onAdd) {
+                Text("追加")
+            }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = onCancel) {
+                    Text("キャンセル")
+                }
+                TextButton(onClick = onRetake) {
+                    Text("撮り直す")
+                }
+            }
+        }
+    )
 }
 
 private fun formatFileSize(bytes: Long): String = when {

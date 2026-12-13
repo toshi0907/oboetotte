@@ -61,10 +61,14 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.text.SimpleDateFormat
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.Date
+import java.util.Locale
 
 object RepeatRule {
     const val DAILY = "DAILY"
@@ -885,10 +889,33 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
      * [Task.attachmentGroupId]を使って同じ繰り返しシリーズの全インスタンスと共有する。
      */
     fun addAttachment(task: Task, uri: Uri) {
+        addAttachmentFrom(task) { compressImages ->
+            AttachmentStorage.copyToStorage(appContext, uri, compressImages)
+        }
+    }
+
+    /**
+     * カメラで撮影した写真([AttachmentStorage.createCameraFile]で作った一時ファイル[photo])を添付する。
+     * 表示用のファイル名は追加した時刻から`IMG_yyyyMMdd_HHmmss.jpg`とし、一時ファイルは成否にかかわらず
+     * コピー後に削除する。
+     */
+    fun addCapturedPhoto(task: Task, photo: File) {
+        val fileName = "IMG_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".jpg"
+        addAttachmentFrom(task) { compressImages ->
+            try {
+                AttachmentStorage.copyCameraPhotoToStorage(appContext, photo, fileName, compressImages)
+            } finally {
+                if (AttachmentStorage.isCameraFile(appContext, photo)) photo.delete()
+            }
+        }
+    }
+
+    /** [copy](`Dispatchers.IO`上で呼ぶ。引数は画像を縮小するか)で保存したファイルを[task]の添付として登録する。 */
+    private fun addAttachmentFrom(task: Task, copy: (compressImages: Boolean) -> AttachmentStorage.CopiedFile?) {
         viewModelScope.launch {
             val copied = try {
                 withContext(Dispatchers.IO) {
-                    AttachmentStorage.copyToStorage(appContext, uri, _compressImagesEnabled.value)
+                    copy(_compressImagesEnabled.value)
                 }
             } catch (e: StorageLimitException) {
                 Toast.makeText(appContext, "ファイルを添付できませんでした。${e.message}", Toast.LENGTH_LONG).show()

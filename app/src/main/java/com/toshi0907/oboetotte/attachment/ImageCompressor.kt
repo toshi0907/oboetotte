@@ -208,6 +208,32 @@ object ImageCompressor {
         ((this[offset].toLong() and 0xFF) shl 24) or ((this[offset + 1].toLong() and 0xFF) shl 16) or
             ((this[offset + 2].toLong() and 0xFF) shl 8) or (this[offset + 3].toLong() and 0xFF)
 
+    /**
+     * 画面表示用に[file]の画像を長辺おおよそ[maxSize]pxへ間引いてデコードし、EXIFのOrientationを画素へ
+     * 反映して返す(カメラで撮影した直後の確認ダイアログ用。カメラアプリは縦向きの写真でも画素は横向きの
+     * まま保存してEXIFで向きを指定することが多いため)。デコードできない場合はnull。
+     * ブロッキングI/Oのため`Dispatchers.IO`上で呼び出すこと。
+     */
+    fun decodeOrientedPreview(file: File, maxSize: Int): Bitmap? = try {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, bounds)
+        val longSide = maxOf(bounds.outWidth, bounds.outHeight)
+        if (longSide <= 0) {
+            null
+        } else {
+            BitmapFactory.decodeFile(
+                file.path,
+                BitmapFactory.Options().apply { inSampleSize = sampleSizeFor(longSide, maxSize) }
+            )?.let { applyOrientation(it, readOrientation(file)) }
+        }
+    } catch (e: Exception) {
+        Log.w(TAG, "プレビュー用の画像をデコードできませんでした", e)
+        null
+    } catch (e: OutOfMemoryError) {
+        Log.w(TAG, "プレビュー用の画像をデコードできませんでした", e)
+        null
+    }
+
     // androidx版のExifInterfaceを使う(フレームワーク版はAndroid 10以前でPNG・WebPのEXIFを読めず、
     // 向きを反映できないまま縮小してしまうため)。
     private fun readOrientation(file: File): Int = try {
