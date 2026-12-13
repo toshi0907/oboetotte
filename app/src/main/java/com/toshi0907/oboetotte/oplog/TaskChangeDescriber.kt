@@ -1,6 +1,7 @@
 package com.toshi0907.oboetotte.oplog
 
 import com.toshi0907.oboetotte.Checklist
+import com.toshi0907.oboetotte.attachment.AttachmentRetention
 import com.toshi0907.oboetotte.data.Task
 import com.toshi0907.oboetotte.data.TaskTags
 import com.toshi0907.oboetotte.formatDueAt
@@ -56,6 +57,11 @@ fun describeTaskChanges(
     addTags(before.tagIds, after.tagIds, tagNames, changes)
     add("期限", before.dueAt?.let(::formatDueAt), after.dueAt?.let(::formatDueAt))
     add("繰り返し", repeatRuleLabel(before), repeatRuleLabel(after))
+    add(
+        "添付ファイルの保持",
+        AttachmentRetention.label(before.attachmentKeepCount),
+        AttachmentRetention.label(after.attachmentKeepCount)
+    )
     val beforeLocation = locationLabel(before)
     val afterLocation = locationLabel(after)
     if (beforeLocation == afterLocation &&

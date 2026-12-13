@@ -123,6 +123,7 @@ import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.lifecycleScope
+import com.toshi0907.oboetotte.attachment.AttachmentRetention
 import com.toshi0907.oboetotte.attachment.AttachmentStorage
 import com.toshi0907.oboetotte.attachment.StorageLimitException
 import com.toshi0907.oboetotte.backup.BackupManager
@@ -284,6 +285,7 @@ class MainActivity : ComponentActivity() {
                     val locationUpdateLogs by taskViewModel.locationUpdateLogs.collectAsState()
                     val operationLogs by taskViewModel.operationLogs.collectAsState()
                     val completedTaskCleanupEnabled by taskViewModel.completedTaskCleanupEnabled.collectAsState()
+                    val compressImagesEnabled by taskViewModel.compressImagesEnabled.collectAsState()
                     val completedTaskCleanupRetentionDays by
                         taskViewModel.completedTaskCleanupRetentionDays.collectAsState()
                     val locationTrackingIntervalMinutes by
@@ -558,6 +560,8 @@ class MainActivity : ComponentActivity() {
                                 onSetDueTimePreset = taskViewModel::setDueTimePreset,
                                 postponeHighlightThreshold = postponeHighlightThreshold,
                                 onSetPostponeHighlightThreshold = taskViewModel::setPostponeHighlightThreshold,
+                                compressImagesEnabled = compressImagesEnabled,
+                                onSetCompressImagesEnabled = taskViewModel::setCompressImagesEnabled,
                                 completedTaskCleanupEnabled = completedTaskCleanupEnabled,
                                 onSetCompletedTaskCleanupEnabled = taskViewModel::setCompletedTaskCleanupEnabled,
                                 completedTaskCleanupRetentionDays = completedTaskCleanupRetentionDays,
@@ -1991,6 +1995,8 @@ fun SettingsScreen(
     cloudBackupLastError: String? = null,
     cloudBackupRunning: Boolean = false,
     onRunCloudBackupNow: () -> Unit = {},
+    compressImagesEnabled: Boolean = true,
+    onSetCompressImagesEnabled: (Boolean) -> Unit = {},
     completedTaskCleanupEnabled: Boolean = true,
     onSetCompletedTaskCleanupEnabled: (Boolean) -> Unit = {},
     completedTaskCleanupRetentionDays: Int = CompletedTaskCleanupSettings.DEFAULT_RETENTION_DAYS,
@@ -2235,6 +2241,17 @@ fun SettingsScreen(
             TextButton(onClick = onRefreshHolidays, enabled = !holidayRefreshing) {
                 Text(if (holidayRefreshing) "取得中…" else "今すぐ更新")
             }
+
+            Text(
+                text = "添付ファイル",
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.padding(top = 8.dp)
+            )
+            FilterChip(
+                selected = compressImagesEnabled,
+                onClick = { onSetCompressImagesEnabled(!compressImagesEnabled) },
+                label = { Text("画像を縮小して保存") }
+            )
 
             Text(
                 text = "バックアップ",
@@ -3813,6 +3830,11 @@ fun EditTaskDialog(
         )
     }
     var skipHolidays by remember(task.id) { mutableStateOf(task.skipHolidays) }
+    // 繰り返しシリーズの添付ファイルの保持件数(「すべて保持」/「最新N件」)。
+    var keepLatestAttachments by remember(task.id) { mutableStateOf(task.attachmentKeepCount != null) }
+    var attachmentKeepCountInput by remember(task.id) {
+        mutableStateOf((task.attachmentKeepCount ?: AttachmentRetention.MIN_KEEP_COUNT).toString())
+    }
     var pauseStart by remember(task.id) { mutableStateOf(RepeatRule.parseDate(task.pauseStartDate)) }
     var pauseEnd by remember(task.id) { mutableStateOf(RepeatRule.parseDate(task.pauseEndDate)) }
     var showPausePicker by remember { mutableStateOf(false) }
@@ -4494,8 +4516,73 @@ fun EditTaskDialog(
                         onDelete = { onDeleteAttachment(attachment) }
                     )
                 }
-                TextButton(onClick = { showAttachmentSourceDialog = true }) {
+                // 保持件数の変更が未保存のまま追加すると、保存済みの(表示と異なる)件数で古い添付が削除されてしまうため、
+                // 変更を保存するまで追加できないようにする。
+                val displayedKeepCount = if (repeatRule != null && keepLatestAttachments) {
+                    AttachmentRetention.parseKeepCount(attachmentKeepCountInput)
+                } else {
+                    null
+                }
+                val keepCountUnsaved = displayedKeepCount != task.attachmentKeepCount
+                TextButton(
+                    onClick = { showAttachmentSourceDialog = true },
+                    enabled = !keepCountUnsaved
+                ) {
                     Text("ファイルを追加")
+                }
+                if (keepCountUnsaved) {
+                    Text(
+                        text = "保持の設定を変更したため、保存してから追加してください",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (repeatRule != null) {
+                    // 繰り返しシリーズ全体で共有する添付ファイルの保持件数。新しい添付を追加したときに、
+                    // 件数を超えた古い分を自動で削除する(完了しただけでは削除しない)。
+                    Text(
+                        text = "繰り返しでの保持",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = !keepLatestAttachments,
+                            onClick = { keepLatestAttachments = false },
+                            label = { Text("すべて保持") }
+                        )
+                        FilterChip(
+                            selected = keepLatestAttachments,
+                            onClick = { keepLatestAttachments = true },
+                            label = { Text("最新のみ保持") }
+                        )
+                    }
+                    if (keepLatestAttachments) {
+                        OutlinedTextField(
+                            value = attachmentKeepCountInput,
+                            onValueChange = { attachmentKeepCountInput = it.filter { c -> c.isDigit() }.take(2) },
+                            label = { Text("保持する件数") },
+                            suffix = { Text("件") },
+                            singleLine = true,
+                            isError = AttachmentRetention.parseKeepCount(attachmentKeepCountInput) == null,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.width(160.dp)
+                        )
+                        Text(
+                            text = if (AttachmentRetention.parseKeepCount(attachmentKeepCountInput) == null) {
+                                "${AttachmentRetention.MIN_KEEP_COUNT}〜${AttachmentRetention.MAX_KEEP_COUNT}件で指定してください"
+                            } else {
+                                "ファイルを追加したとき、この件数を超えた古い添付ファイルを自動で削除します" +
+                                    "(繰り返しの全回で共通)"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (AttachmentRetention.parseKeepCount(attachmentKeepCountInput) == null) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
                 }
 
                 EditTaskSectionTitle("サブタスク")
@@ -4542,7 +4629,9 @@ fun EditTaskDialog(
             }
             val locationValid = resolvedLocation == null || notifyOnArrival || notifyOnDeparture
             val vibrationValid = !vibrationEnabled || vibrationPatternSelected
-            val canSave = repeatValid && locationValid && vibrationValid
+            val keepCountValid = repeatRule == null || !keepLatestAttachments ||
+                AttachmentRetention.parseKeepCount(attachmentKeepCountInput) != null
+            val canSave = repeatValid && locationValid && vibrationValid && keepCountValid
             TextButton(
                 enabled = canSave,
                 onClick = {
@@ -4598,7 +4687,12 @@ fun EditTaskDialog(
                             ),
                             autoSnoozeMinutes = if (notifyOnlyMode) null else autoSnoozeMinutes,
                             notifyOnlyMode = notifyOnlyMode,
-                            vibrationPatternId = if (vibrationEnabled) vibrationPatternId else null
+                            vibrationPatternId = if (vibrationEnabled) vibrationPatternId else null,
+                            attachmentKeepCount = if (repeatRule != null && keepLatestAttachments) {
+                                AttachmentRetention.parseKeepCount(attachmentKeepCountInput)
+                            } else {
+                                null
+                            }
                         )
                     )
                 }

@@ -62,8 +62,11 @@ object AttachmentStorage {
      * [MAX_FILE_BYTES]を上限とし、超えた場合や空き容量が[MIN_FREE_SPACE_BYTES]を下回りそうな場合は
      * [StorageLimitException]を投げる。コピー中の例外はいずれも書きかけのファイルを削除した上で
      * 呼び出し元へ投げる。
+     *
+     * [compressImages]がtrueの場合、コピーした静止画を[ImageCompressor]で長辺2000pxへ縮小して保存し直す
+     * (縮小しなかった場合は元のファイルのまま。設定画面の「添付ファイル」で切り替える。Issue #160)。
      */
-    fun copyToStorage(context: Context, uri: Uri): CopiedFile? {
+    fun copyToStorage(context: Context, uri: Uri, compressImages: Boolean = false): CopiedFile? {
         if (!isAllowedSourceUri(context, uri)) return null
         val resolver = context.contentResolver
         val originalName = queryFileName(context, uri) ?: uri.lastPathSegment ?: "file"
@@ -86,10 +89,33 @@ object AttachmentStorage {
                     )
                 }
             }
+            val mimeType = resolver.getType(uri)
+            // 縮小後のファイルを書き出す間は元のファイルも残るため、空き容量の下限を割り込みそうなら縮小しない。
+            if (compressImages && context.filesDir.usableSpace - destination.length() >= MIN_FREE_SPACE_BYTES) {
+                var compressedName: String? = null
+                val format = try {
+                    ImageCompressor.compress(destination, mimeType) { format ->
+                        file(context, "${UUID.randomUUID()}.${format.extension}").also { compressedName = it.name }
+                    }
+                } catch (e: Throwable) {
+                    compressedName?.let { delete(context, it) }
+                    throw e
+                }
+                val name = compressedName
+                if (format != null && name != null) {
+                    destination.delete()
+                    return CopiedFile(
+                        fileName = ImageCompressor.renameForFormat(originalName, format),
+                        storedFileName = name,
+                        mimeType = format.mimeType,
+                        sizeBytes = file(context, name).length()
+                    )
+                }
+            }
             return CopiedFile(
                 fileName = originalName,
                 storedFileName = storedFileName,
-                mimeType = resolver.getType(uri),
+                mimeType = mimeType,
                 sizeBytes = destination.length()
             )
         } catch (e: Throwable) {

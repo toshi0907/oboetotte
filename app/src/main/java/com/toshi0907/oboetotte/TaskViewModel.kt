@@ -9,6 +9,8 @@ import android.widget.Toast
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.toshi0907.oboetotte.attachment.AttachmentRetention
+import com.toshi0907.oboetotte.attachment.AttachmentSettings
 import com.toshi0907.oboetotte.attachment.AttachmentStorage
 import com.toshi0907.oboetotte.attachment.StorageLimitException
 import com.toshi0907.oboetotte.backup.CloudBackupResult
@@ -52,6 +54,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -302,7 +305,9 @@ data class TaskEdits(
     val checklist: String?,
     val autoSnoozeMinutes: Long?,
     val notifyOnlyMode: Boolean,
-    val vibrationPatternId: Long?
+    val vibrationPatternId: Long?,
+    // 添付ファイルの保持件数(nullはすべて保持)。繰り返しタスクでのみ有効(Issue #160)。
+    val attachmentKeepCount: Int? = null
 )
 
 class TaskViewModel(application: Application) : AndroidViewModel(application) {
@@ -362,6 +367,9 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
     private val _locationTrackingIntervalMinutes =
         MutableStateFlow(LocationTrackingSettings.getIntervalMinutes(application))
     val locationTrackingIntervalMinutes: StateFlow<Int> = _locationTrackingIntervalMinutes
+
+    private val _compressImagesEnabled = MutableStateFlow(AttachmentSettings.isCompressImagesEnabled(application))
+    val compressImagesEnabled: StateFlow<Boolean> = _compressImagesEnabled
 
     private val _completedTaskCleanupEnabled =
         MutableStateFlow(CompletedTaskCleanupSettings.isEnabled(application))
@@ -669,7 +677,9 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                     // 隠していても、ここで正規化することでデータの整合性を保証する)。
                     autoSnoozeMinutes = if (edits.notifyOnlyMode) null else edits.autoSnoozeMinutes,
                     notifyOnlyMode = edits.notifyOnlyMode,
-                    vibrationPatternId = edits.vibrationPatternId
+                    vibrationPatternId = edits.vibrationPatternId,
+                    // 添付ファイルの保持件数は繰り返しタスクでのみ保持し、繰り返しなしへ切り替えたら「すべて保持」に戻す。
+                    attachmentKeepCount = AttachmentRetention.normalizeKeepCount(edits.attachmentKeepCount, edits.repeatRule)
                 ).let { edited ->
                     // 期限・繰り返し・スキップ設定のいずれかを変えた場合のみ期限を補正する(タイトルの修正等で、
                     // ユーザーがリスケ等で意図的に選んだ祝日・一時停止期間中の期限を勝手に動かさないため)。
@@ -683,7 +693,15 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                         edits.pauseEndDate != base.pauseEndDate
                     if (skipRelatedChanged) withSkipApplied(edited) else edited
                 }
-                taskDao.update(edited)
+                // 添付ファイルの保持件数はシリーズ単位の設定のため、過去の完了済み分を含む全インスタンスへ反映する
+                // (値が変わっていなくても、インスタンス間で食い違っていた場合に揃えるため常に書き込む)。途中で
+                // キャンセルされて編集したインスタンスだけが更新された状態にならないよう、1トランザクションで行う。
+                appDatabase.withTransaction {
+                    taskDao.update(edited)
+                    if (edited.repeatRule != null || base.attachmentKeepCount != null) {
+                        taskDao.updateAttachmentKeepCountForGroup(edited.attachmentGroupId(), edited.attachmentKeepCount)
+                    }
+                }
                 base to edited
             } }
             if (updated.dueAt != edits.dueAt && updated.dueAt != null) {
@@ -826,7 +844,7 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val copied = try {
                 withContext(Dispatchers.IO) {
-                    AttachmentStorage.copyToStorage(appContext, uri)
+                    AttachmentStorage.copyToStorage(appContext, uri, _compressImagesEnabled.value)
                 }
             } catch (e: StorageLimitException) {
                 Toast.makeText(appContext, "ファイルを添付できませんでした。${e.message}", Toast.LENGTH_LONG).show()
@@ -841,18 +859,44 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                 Toast.makeText(appContext, "ファイルを添付できませんでした", Toast.LENGTH_LONG).show()
                 return@launch
             }
-            taskAttachmentDao.insert(
-                TaskAttachment(
-                    taskId = task.attachmentGroupId(),
-                    fileName = copied.fileName,
-                    storedFileName = copied.storedFileName,
-                    mimeType = copied.mimeType,
-                    sizeBytes = copied.sizeBytes
+            val groupId = task.attachmentGroupId()
+            // 複数ファイルを同時に選んだ場合も、追加と保持件数を超えた分の削除を1件ずつ直列に行う
+            // (並行に数えると削除し過ぎたり、超過分が残ったりするため)。
+            val pruned = attachmentMutex.withLock {
+                taskAttachmentDao.insert(
+                    TaskAttachment(
+                        taskId = groupId,
+                        fileName = copied.fileName,
+                        storedFileName = copied.storedFileName,
+                        mimeType = copied.mimeType,
+                        sizeBytes = copied.sizeBytes
+                    )
                 )
-            )
-            logOperation("添付ファイル追加", "${task.logLabel()} ${copied.fileName}", task.attachmentGroupId())
+                // 繰り返しシリーズで「最新N件」を選んでいる場合、件数を超えた古い添付をDB行・実体とも削除する。
+                val keepCount = taskDao.getAttachmentKeepCountForGroup(groupId) ?: return@withLock emptyList<TaskAttachment>()
+                val toPrune = AttachmentRetention.attachmentsToPrune(taskAttachmentDao.getForTask(groupId), keepCount)
+                // DB行の削除と実体の削除の間でキャンセルされると参照の無いファイルが残るため、まとめて最後まで行う。
+                withContext(NonCancellable + Dispatchers.IO) {
+                    toPrune.forEach {
+                        taskAttachmentDao.delete(it)
+                        AttachmentStorage.delete(appContext, it.storedFileName)
+                    }
+                }
+                toPrune
+            }
+            logOperation("添付ファイル追加", "${task.logLabel()} ${copied.fileName}", groupId)
+            if (pruned.isNotEmpty()) {
+                logOperation(
+                    "添付ファイル自動削除",
+                    "${task.logLabel()} 保持件数超過: ${pruned.joinToString("、") { it.fileName }}",
+                    groupId
+                )
+            }
         }
     }
+
+    // addAttachmentの追加と保持件数による自動削除を直列化する。
+    private val attachmentMutex = Mutex()
 
     fun deleteAttachment(attachment: TaskAttachment) {
         viewModelScope.launch {
@@ -1140,6 +1184,13 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
             _locationTrackingIntervalMinutes.value = LocationTrackingSettings.getIntervalMinutes(appContext)
             logOperation("設定変更", "連続追跡の更新頻度: ${_locationTrackingIntervalMinutes.value}分")
         }
+    }
+
+    /** 添付する画像を縮小して保存するかを切り替える(既存の添付ファイルはさかのぼって縮小しない)。 */
+    fun setCompressImagesEnabled(enabled: Boolean) {
+        AttachmentSettings.setCompressImagesEnabled(appContext, enabled)
+        _compressImagesEnabled.value = enabled
+        logOperation("設定変更", "画像を縮小して保存: ${if (enabled) "有効" else "無効"}")
     }
 
     /**

@@ -2,6 +2,7 @@ package com.toshi0907.oboetotte
 
 import android.content.Context
 import androidx.core.app.NotificationManagerCompat
+import androidx.room.withTransaction
 import com.toshi0907.oboetotte.data.AppDatabase
 import com.toshi0907.oboetotte.data.Task
 import com.toshi0907.oboetotte.data.attachmentGroupId
@@ -104,8 +105,15 @@ object TaskCompletion {
                     next
                 }
             }
-            val newId = taskDao.insert(nextTask)
-            val inserted = nextTask.copy(id = newId)
+            // 添付の保持件数は、編集画面での変更(TaskViewModel.updateTaskがシリーズ全体へ1トランザクションで反映)と
+            // 食い違わないよう、完了分の値の読み直しと次回分の挿入を1トランザクションで行う。SQLiteの書き込みは直列化
+            // されるため、編集が先なら新しい値を引き継ぎ、後なら編集の一括更新が挿入済みの次回分にも及ぶ。古い値の
+            // 次回分が一時的にでも見える状態(それを基に添付が削除されうる)は生じない。
+            val inserted = AppDatabase.getInstance(context).withTransaction {
+                val keepCount = taskDao.getById(task.id)?.attachmentKeepCount
+                val toInsert = nextTask.copy(attachmentKeepCount = keepCount)
+                toInsert.copy(id = taskDao.insert(toInsert))
+            }
             ReminderScheduler.schedule(context, inserted)
             LocationReminderManager.register(context, inserted)
             nextDueAt = inserted.dueAt
