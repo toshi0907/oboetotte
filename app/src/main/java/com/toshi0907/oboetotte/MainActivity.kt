@@ -13,6 +13,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
+import android.util.Log
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -127,6 +128,8 @@ import androidx.lifecycle.lifecycleScope
 import com.toshi0907.oboetotte.attachment.AttachmentRetention
 import com.toshi0907.oboetotte.attachment.AttachmentStorage
 import com.toshi0907.oboetotte.attachment.StorageLimitException
+import com.toshi0907.oboetotte.backup.AnonymizedBackup
+import com.toshi0907.oboetotte.backup.AnonymizedBackupImportException
 import com.toshi0907.oboetotte.backup.BackupManager
 import com.toshi0907.oboetotte.backup.CloudBackupResult
 import com.toshi0907.oboetotte.backup.CloudBackupScheduler
@@ -173,6 +176,7 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.ZonedDateTime
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -241,6 +245,10 @@ class MainActivity : ComponentActivity() {
                     BackupManager.import(this@MainActivity, uri)
                     OperationLogger.log(this@MainActivity, OperationLogSource.APP, "インポート", "成功")
                     Toast.makeText(this@MainActivity, "インポートしました", Toast.LENGTH_SHORT).show()
+                } catch (e: AnonymizedBackupImportException) {
+                    // 匿名化バックアップは復元の対象外(既存データには触れずに中断している)。
+                    OperationLogger.log(this@MainActivity, OperationLogSource.APP, "インポート", "失敗(${e.message})")
+                    Toast.makeText(this@MainActivity, "${e.message}", Toast.LENGTH_LONG).show()
                 } catch (e: StorageLimitException) {
                     // サイズ上限・空き容量不足は「ファイル形式を確認」では原因が伝わらないため、理由を表示する。
                     OperationLogger.log(this@MainActivity, OperationLogSource.APP, "インポート", "失敗(${e.message})")
@@ -248,6 +256,32 @@ class MainActivity : ComponentActivity() {
                 } catch (e: Exception) {
                     OperationLogger.log(this@MainActivity, OperationLogSource.APP, "インポート", "失敗")
                     Toast.makeText(this@MainActivity, "インポートに失敗しました。ファイル形式を確認してください", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    // 匿名化バックアップ(Issue #168)の手動作成。通常のエクスポートと同じく保存先は毎回SAFで選ぶ。
+    private val exportAnonymizedBackupLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            lifecycleScope.launch {
+                try {
+                    AnonymizedBackup.export(this@MainActivity, uri)
+                    OperationLogger.log(this@MainActivity, OperationLogSource.APP, "匿名化バックアップの作成", "成功")
+                    Toast.makeText(this@MainActivity, "匿名化バックアップを作成しました", Toast.LENGTH_SHORT).show()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e("MainActivity", "匿名化バックアップの作成に失敗しました", e)
+                    OperationLogger.log(
+                        this@MainActivity,
+                        OperationLogSource.APP,
+                        "匿名化バックアップの作成",
+                        "失敗: ${e.javaClass.simpleName}${e.message?.let { " $it" }.orEmpty()}"
+                    )
+                    Toast.makeText(this@MainActivity, "匿名化バックアップの作成に失敗しました", Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -326,6 +360,10 @@ class MainActivity : ComponentActivity() {
                     val cloudBackupLastResult by taskViewModel.cloudBackupLastResult.collectAsState()
                     val cloudBackupLastError by taskViewModel.cloudBackupLastError.collectAsState()
                     val cloudBackupRunning by taskViewModel.cloudBackupRunning.collectAsState()
+                    val anonymizedBackupEnabled by taskViewModel.anonymizedBackupEnabled.collectAsState()
+                    val anonymizedBackupLastAt by taskViewModel.anonymizedBackupLastAt.collectAsState()
+                    val anonymizedBackupLastResult by taskViewModel.anonymizedBackupLastResult.collectAsState()
+                    val anonymizedBackupLastError by taskViewModel.anonymizedBackupLastError.collectAsState()
                     val updateLastCheckedAt by taskViewModel.updateLastCheckedAt.collectAsState()
                     val holidayData by taskViewModel.holidayData.collectAsState()
                     val holidayRefreshing by taskViewModel.holidayRefreshing.collectAsState()
@@ -625,6 +663,19 @@ class MainActivity : ComponentActivity() {
                                 cloudBackupLastResult = cloudBackupLastResult,
                                 cloudBackupLastError = cloudBackupLastError,
                                 cloudBackupRunning = cloudBackupRunning,
+                                onExportAnonymizedRequested = {
+                                    val zoned = ZonedDateTime.now()
+                                    val fileName = "${AnonymizedBackup.MANUAL_FILE_PREFIX}%04d%02d%02d_%02d%02d%02d.json".format(
+                                        zoned.year, zoned.monthValue, zoned.dayOfMonth,
+                                        zoned.hour, zoned.minute, zoned.second
+                                    )
+                                    exportAnonymizedBackupLauncher.launch(fileName)
+                                },
+                                anonymizedBackupEnabled = anonymizedBackupEnabled,
+                                onSetAnonymizedBackupEnabled = taskViewModel::setAnonymizedBackupEnabled,
+                                anonymizedBackupLastAt = anonymizedBackupLastAt,
+                                anonymizedBackupLastResult = anonymizedBackupLastResult,
+                                anonymizedBackupLastError = anonymizedBackupLastError,
                                 onRunCloudBackupNow = {
                                     taskViewModel.runCloudBackupNow { success ->
                                         val message = if (success) "バックアップしました" else "バックアップに失敗しました"
@@ -2109,6 +2160,12 @@ fun SettingsScreen(
     cloudBackupLastResult: CloudBackupResult? = null,
     cloudBackupLastError: String? = null,
     cloudBackupRunning: Boolean = false,
+    onExportAnonymizedRequested: () -> Unit = {},
+    anonymizedBackupEnabled: Boolean = false,
+    onSetAnonymizedBackupEnabled: (Boolean) -> Unit = {},
+    anonymizedBackupLastAt: Long? = null,
+    anonymizedBackupLastResult: CloudBackupResult? = null,
+    anonymizedBackupLastError: String? = null,
     onRunCloudBackupNow: () -> Unit = {},
     compressImagesEnabled: Boolean = true,
     onSetCompressImagesEnabled: (Boolean) -> Unit = {},
@@ -2491,6 +2548,46 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.error
                         )
                     }
+                }
+            }
+
+            Text(
+                text = "匿名化バックアップ",
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.padding(top = 8.dp)
+            )
+            TextButton(onClick = onExportAnonymizedRequested) {
+                Text("匿名化バックアップを作成")
+            }
+            FilterChip(
+                selected = anonymizedBackupEnabled,
+                onClick = { onSetAnonymizedBackupEnabled(!anonymizedBackupEnabled) },
+                label = { Text("クラウド自動バックアップ時にも作成") },
+                // 定期作成はクラウド自動バックアップの保存先フォルダへ行うため、未設定の間は切り替えられない
+                // (ONのまま保存先が解除されることは無いが、念のためOFFへ戻す操作は常にできるようにする)。
+                enabled = cloudBackupFolderUri != null || anonymizedBackupEnabled
+            )
+            if (anonymizedBackupLastAt != null) {
+                val resultLabel = when (anonymizedBackupLastResult) {
+                    CloudBackupResult.SUCCESS -> "成功"
+                    CloudBackupResult.FAILURE -> "失敗"
+                    null -> ""
+                }
+                Text(
+                    text = "最終作成(自動): ${formatDueAt(anonymizedBackupLastAt)}($resultLabel)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (anonymizedBackupLastResult == CloudBackupResult.FAILURE) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
+                if (anonymizedBackupLastResult == CloudBackupResult.FAILURE && anonymizedBackupLastError != null) {
+                    Text(
+                        text = "失敗理由: $anonymizedBackupLastError",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
                 }
             }
 

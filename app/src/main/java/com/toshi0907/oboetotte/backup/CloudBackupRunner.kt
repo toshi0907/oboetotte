@@ -23,16 +23,33 @@ import kotlinx.coroutines.withContext
  * ファイルを削除してから、選択されたSAFフォルダへ日時付きファイル名でコピーする。
  * 保存先フォルダへの書き込みは、プロバイダの一時的な失敗に備えて最大[MAX_WRITE_ATTEMPTS]回まで
  * 待機を挟みつつ再試行する。実行結果(成功/失敗)は[run]の`source`(手動/自動)付きで操作ログに記録する。
+ *
+ * 匿名化バックアップの定期作成が有効な場合([CloudBackupSettings.isAnonymizedEnabled])は、
+ * [runAnonymizedIfEnabled]で[AnonymizedBackup]のJSONも同じ手順(一時ファイル→古いファイルの削除→作成・コピー)で同じフォルダへ
+ * 別のファイル名プレフィックスで作成する。保持件数は通常バックアップと同じ設定値を使うが、件数は
+ * プレフィックスごとに別々に数える。匿名化側の結果は通常バックアップとは別に記録し、[run]の戻り値
+ * (=定期実行の再試行の判断)には影響させない。
  */
 object CloudBackupRunner {
     private const val TAG = "CloudBackup"
     private const val STAGING_FILE_NAME = "cloud_backup_staging.zip"
+    private const val ANONYMIZED_STAGING_FILE_NAME = "cloud_backup_anonymized_staging.json"
 
     // ローカルの手動エクスポート(MainActivity)は"oboetotte_backup_"というプレフィックスの
     // 同形式のファイル名を使う。ユーザーが手動エクスポートの保存先としてクラウド自動バック
     // アップと同じフォルダを選んだ場合、両者を区別できないとpruneOldBackupsが手動エクスポート
     // したファイルまで削除しかねないため、クラウド自動バックアップ専用のプレフィックスにする。
     private const val BACKUP_FILE_PREFIX = "oboetotte_cloud_backup_"
+
+    // 匿名化バックアップ(Issue #168)のファイル名のプレフィックス。通常バックアップの保持件数管理に
+    // 混ざらないよう、BACKUP_FILE_PREFIXとは前方一致しない別のプレフィックスにする。
+    private const val ANONYMIZED_FILE_PREFIX = "oboetotte_cloud_anonymized_"
+
+    /** 保存先フォルダへ書き込むファイルの種類ごとの名前・形式。 */
+    private class BackupFileSpec(val prefix: String, val extension: String, val mimeType: String)
+
+    private val NORMAL_SPEC = BackupFileSpec(BACKUP_FILE_PREFIX, ".zip", "application/zip")
+    private val ANONYMIZED_SPEC = BackupFileSpec(ANONYMIZED_FILE_PREFIX, ".json", "application/json")
 
     // pCloud・Dropbox等のクラウドストレージアプリが提供するSAFのドキュメントプロバイダは、
     // そのアプリのプロセスが起動していない状態から初めて呼ばれた際、プロセスの起動やフォルダ
@@ -65,6 +82,42 @@ object CloudBackupRunner {
         return success
     }
 
+    /**
+     * 匿名化バックアップの定期作成が有効なら、保存先フォルダへ匿名化バックアップを作成する。
+     * 結果は通常バックアップとは別に記録し、戻り値も返さない(通常バックアップの成否・再試行の判断に
+     * 影響させないため)。無効なら何もしない。
+     */
+    suspend fun runAnonymizedIfEnabled(context: Context, source: String) {
+        if (!CloudBackupSettings.isAnonymizedEnabled(context)) return
+        val success = runAnonymizedInternal(context)
+        val detail = if (success) {
+            "成功"
+        } else {
+            "失敗" + CloudBackupSettings.getAnonymizedLastError(context)?.let { ": $it" }.orEmpty()
+        }
+        OperationLogger.log(context, source, "匿名化バックアップ", detail)
+    }
+
+    private suspend fun runAnonymizedInternal(context: Context): Boolean = withContext(Dispatchers.IO) {
+        val folderUri = CloudBackupSettings.getFolderUri(context)
+        if (folderUri == null) {
+            CloudBackupSettings.recordAnonymizedResult(
+                context, CloudBackupResult.FAILURE, System.currentTimeMillis(), "保存先フォルダが未設定です"
+            )
+            return@withContext false
+        }
+        mutex.withLock {
+            runLocked(
+                context,
+                folderUri,
+                ANONYMIZED_SPEC,
+                ANONYMIZED_STAGING_FILE_NAME,
+                export = { uri -> AnonymizedBackup.export(context, uri) },
+                record = { result, at, error -> CloudBackupSettings.recordAnonymizedResult(context, result, at, error) }
+            )
+        }
+    }
+
     private suspend fun runInternal(context: Context): Boolean = withContext(Dispatchers.IO) {
         val folderUri = CloudBackupSettings.getFolderUri(context)
         if (folderUri == null) {
@@ -74,11 +127,31 @@ object CloudBackupRunner {
             )
             return@withContext false
         }
-        mutex.withLock { runLocked(context, folderUri) }
+        mutex.withLock {
+            runLocked(
+                context,
+                folderUri,
+                NORMAL_SPEC,
+                STAGING_FILE_NAME,
+                export = { uri -> BackupManager.export(context, uri) },
+                record = { result, at, error -> CloudBackupSettings.recordResult(context, result, at, error) }
+            )
+        }
     }
 
-    private suspend fun runLocked(context: Context, folderUri: Uri): Boolean {
-        val staging = File(context.cacheDir, STAGING_FILE_NAME)
+    /**
+     * [export]で一時ファイル[stagingFileName]へ書き出し、[spec]の形式で保存先フォルダへ書き込む。
+     * 結果は[record]で記録する。
+     */
+    private suspend fun runLocked(
+        context: Context,
+        folderUri: Uri,
+        spec: BackupFileSpec,
+        stagingFileName: String,
+        export: suspend (Uri) -> Unit,
+        record: (CloudBackupResult, Long, String?) -> Unit
+    ): Boolean {
+        val staging = File(context.cacheDir, stagingFileName)
         // 失敗した試行で作成されたものの削除できなかった(または作成に成功したか不明な)
         // ファイル名。空/不完全なファイルをpruneOldBackupsが正常なバックアップとして数えて
         // しまうと、その分だけ正常な古いバックアップが余分に削除されるため、保持件数の計算
@@ -89,11 +162,11 @@ object CloudBackupRunner {
             // まずZIPの実体を端末内の一時ファイルへ書き出す。保存先フォルダにはまだ一切
             // 触れないため、ここで失敗しても既存の古いバックアップはそのまま残る。
             try {
-                BackupManager.export(context, Uri.fromFile(staging))
+                export(Uri.fromFile(staging))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                return recordFailure(context, "バックアップデータの作成に失敗しました", e)
+                return recordFailure(record, "バックアップデータの作成に失敗しました", e)
             }
 
             var lastError: Exception? = null
@@ -102,8 +175,8 @@ object CloudBackupRunner {
                     delay(RETRY_DELAYS_MILLIS[(attempt - 2).coerceAtMost(RETRY_DELAYS_MILLIS.size - 1)])
                 }
                 try {
-                    writeToFolder(context, folderUri, staging, orphanNames)
-                    CloudBackupSettings.recordResult(context, CloudBackupResult.SUCCESS, System.currentTimeMillis())
+                    writeToFolder(context, folderUri, staging, orphanNames, spec)
+                    record(CloudBackupResult.SUCCESS, System.currentTimeMillis(), null)
                     return true
                 } catch (e: CancellationException) {
                     // 呼び出し元のコルーチン(ViewModelのクリアやWorkManagerによる停止)がキャンセルされた
@@ -126,21 +199,23 @@ object CloudBackupRunner {
             }
             val error = lastError ?: IOException("不明なエラー")
             val reason = if (error is BackupStepException) error.message.orEmpty() else "保存先への書き込みに失敗しました"
-            return recordFailure(context, "$reason(${MAX_WRITE_ATTEMPTS}回試行)", error)
+            return recordFailure(record, "$reason(${MAX_WRITE_ATTEMPTS}回試行)", error)
         } finally {
             staging.delete()
             CloudBackupSettings.setOrphanFileNames(context, orphanNames)
         }
     }
 
-    private fun recordFailure(context: Context, reason: String, error: Exception): Boolean {
+    private fun recordFailure(
+        record: (CloudBackupResult, Long, String?) -> Unit,
+        reason: String,
+        error: Exception
+    ): Boolean {
         Log.e(TAG, "クラウドバックアップに失敗しました: $reason", error)
         // 下位の例外(プロバイダが投げたもの等)の内容も併記し、原因の切り分けに使えるようにする。
         val underlying = if (error is BackupStepException) error.cause else error
         val detail = underlying?.let { ": ${it.javaClass.simpleName}${it.message?.let { m -> " $m" }.orEmpty()}" }.orEmpty()
-        CloudBackupSettings.recordResult(
-            context, CloudBackupResult.FAILURE, System.currentTimeMillis(), reason + detail
-        )
+        record(CloudBackupResult.FAILURE, System.currentTimeMillis(), reason + detail)
         return false
     }
 
@@ -150,7 +225,13 @@ object CloudBackupRunner {
      * [BackupStepException]等を投げる(呼び出し元が再試行する)。作成途中のファイルを削除
      * できなかった場合は、そのファイル名を[orphanNames]に追加する。
      */
-    private fun writeToFolder(context: Context, folderUri: Uri, staging: File, orphanNames: MutableSet<String>) {
+    private fun writeToFolder(
+        context: Context,
+        folderUri: Uri,
+        staging: File,
+        orphanNames: MutableSet<String>,
+        spec: BackupFileSpec
+    ) {
         // 再試行のたびにDocumentFileを作り直し、プロバイダから最新のフォルダ情報を取得し直す。
         val folder = DocumentFile.fromTreeUri(context, folderUri)
             ?: throw BackupStepException("保存先フォルダを開けませんでした")
@@ -176,7 +257,7 @@ object CloudBackupRunner {
         val retention = CloudBackupSettings.getRetentionCount(context)
         try {
             deleteOrphans(folder, orphanNames)
-            pruneOldBackups(folder, retention - 1, orphanNames)
+            pruneOldBackups(folder, retention - 1, orphanNames, spec)
         } catch (e: Exception) {
             throw BackupStepException("古いバックアップの削除に失敗しました", e)
         }
@@ -187,12 +268,12 @@ object CloudBackupRunner {
         // なる)で実際には新しいはずのファイルが古いと誤判定され削除されうる。ミリ秒まで含めて
         // 衝突の可能性を実質無くす。
         val zoned = ZonedDateTime.now()
-        val fileName = "$BACKUP_FILE_PREFIX%04d%02d%02d_%02d%02d%02d%03d.zip".format(
+        val fileName = "${spec.prefix}%04d%02d%02d_%02d%02d%02d%03d${spec.extension}".format(
             zoned.year, zoned.monthValue, zoned.dayOfMonth,
             zoned.hour, zoned.minute, zoned.second, zoned.nano / 1_000_000
         )
         val created = try {
-            folder.createFile("application/zip", fileName)
+            folder.createFile(spec.mimeType, fileName)
         } catch (e: Exception) {
             // 例外が投げられても、プロバイダ側ではファイルが作成済みの可能性がある。
             orphanNames.add(fileName)
@@ -231,9 +312,14 @@ object CloudBackupRunner {
      * [keepCount]件を超える分を、生成したファイル名の降順(=新しい順)で削除する。
      * [keepCount]が0以下の場合は全件削除する。[excludedNames]のファイルは数えず、削除もしない。
      */
-    private fun pruneOldBackups(folder: DocumentFile, keepCount: Int, excludedNames: Set<String>) {
+    private fun pruneOldBackups(
+        folder: DocumentFile,
+        keepCount: Int,
+        excludedNames: Set<String>,
+        spec: BackupFileSpec
+    ) {
         folder.listFiles()
-            .filter { it.name?.startsWith(BACKUP_FILE_PREFIX) == true && it.name?.endsWith(".zip") == true }
+            .filter { it.name?.startsWith(spec.prefix) == true && it.name?.endsWith(spec.extension) == true }
             // 失敗した試行が残した不完全なファイルは正常なバックアップとして数えない。
             .filterNot { file -> file.name?.let { it in excludedNames } == true }
             // DocumentFile.lastModified()はSAFプロバイダによっては未対応で0を返すことがあり、

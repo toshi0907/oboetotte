@@ -430,6 +430,19 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
     private val _cloudBackupLastError = MutableStateFlow(CloudBackupSettings.getLastBackupError(application))
     val cloudBackupLastError: StateFlow<String?> = _cloudBackupLastError
 
+    private val _anonymizedBackupEnabled = MutableStateFlow(CloudBackupSettings.isAnonymizedEnabled(application))
+    val anonymizedBackupEnabled: StateFlow<Boolean> = _anonymizedBackupEnabled
+
+    private val _anonymizedBackupLastAt = MutableStateFlow(CloudBackupSettings.getAnonymizedLastAt(application))
+    val anonymizedBackupLastAt: StateFlow<Long?> = _anonymizedBackupLastAt
+
+    private val _anonymizedBackupLastResult =
+        MutableStateFlow(CloudBackupSettings.getAnonymizedLastResult(application))
+    val anonymizedBackupLastResult: StateFlow<CloudBackupResult?> = _anonymizedBackupLastResult
+
+    private val _anonymizedBackupLastError = MutableStateFlow(CloudBackupSettings.getAnonymizedLastError(application))
+    val anonymizedBackupLastError: StateFlow<String?> = _anonymizedBackupLastError
+
     // 「今すぐバックアップ」の実行中かどうか。保存先への書き込みは失敗時に待機を挟んで再試行する
     // ため完了まで数十秒かかることがあり、その間ボタンを無効化して実行中であることを表示する。
     private val _cloudBackupRunning = MutableStateFlow(false)
@@ -449,6 +462,9 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
             _cloudBackupLastBackupAt.value = CloudBackupSettings.getLastBackupAt(appContext)
             _cloudBackupLastResult.value = CloudBackupSettings.getLastBackupResult(appContext)
             _cloudBackupLastError.value = CloudBackupSettings.getLastBackupError(appContext)
+            _anonymizedBackupLastAt.value = CloudBackupSettings.getAnonymizedLastAt(appContext)
+            _anonymizedBackupLastResult.value = CloudBackupSettings.getAnonymizedLastResult(appContext)
+            _anonymizedBackupLastError.value = CloudBackupSettings.getAnonymizedLastError(appContext)
         }
 
     // AppUpdateCheckWorker(定期実行)がrecordCheckedAtでSharedPreferencesを更新しても、
@@ -1334,6 +1350,16 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
         logOperation("設定変更", "クラウドバックアップの保持件数: ${_cloudBackupRetentionCount.value}件")
     }
 
+    /**
+     * クラウド自動バックアップの実行時に匿名化バックアップも作成するかを切り替える(Issue #168)。
+     * 定期実行の登録はクラウド自動バックアップ側のものをそのまま使うため、スケジュールは変更しない。
+     */
+    fun setAnonymizedBackupEnabled(enabled: Boolean) {
+        CloudBackupSettings.setAnonymizedEnabled(appContext, enabled)
+        _anonymizedBackupEnabled.value = enabled
+        logOperation("設定変更", "匿名化バックアップの定期作成: ${if (enabled) "有効" else "無効"}")
+    }
+
     /** 期限クイック選択「当日朝/昼/夕/夜」のうち[slot]の時刻を変更する。 */
     fun setDueTimePreset(slot: DueTimeSlot, hour: Int, minute: Int) {
         DueTimePresetSettings.setTime(appContext, slot, hour, minute)
@@ -1380,7 +1406,9 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 val success = CloudBackupRunner.run(appContext, OperationLogSource.APP)
+                // 通常バックアップの結果は匿名化バックアップの作成を待たずに知らせる。
                 onResult(success)
+                CloudBackupRunner.runAnonymizedIfEnabled(appContext, OperationLogSource.APP)
             } finally {
                 _cloudBackupRunning.value = false
             }
