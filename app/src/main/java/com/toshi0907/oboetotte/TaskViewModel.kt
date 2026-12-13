@@ -318,6 +318,9 @@ data class TaskEdits(
     val attachmentKeepCount: Int? = null
 )
 
+/** 添付に失敗し、確認ダイアログを出し直して再試行させる撮影済みの写真([TaskViewModel.addCapturedPhoto])。 */
+data class CapturedPhotoRetry(val taskId: Long, val path: String)
+
 class TaskViewModel(application: Application) : AndroidViewModel(application) {
     private val appContext = application
     private val taskDao = AppDatabase.getInstance(application).taskDao()
@@ -889,59 +892,87 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
      * [Task.attachmentGroupId]を使って同じ繰り返しシリーズの全インスタンスと共有する。
      */
     fun addAttachment(task: Task, uri: Uri) {
-        addAttachmentFrom(task) { compressImages ->
-            AttachmentStorage.copyToStorage(appContext, uri, compressImages)
+        viewModelScope.launch {
+            registerAttachment(task) { compressImages ->
+                AttachmentStorage.copyToStorage(appContext, uri, compressImages)
+            }
         }
     }
 
+    // 撮影した写真の添付に失敗し、確認ダイアログを出し直して再試行させたいもの。添付処理中に画面(Activity)が
+    // 再生成されても新しい画面が受け取れるよう、Composableの状態ではなくViewModelに置く。
+    private val _capturedPhotoRetry = MutableStateFlow<CapturedPhotoRetry?>(null)
+    val capturedPhotoRetry: StateFlow<CapturedPhotoRetry?> = _capturedPhotoRetry
+
+    fun consumeCapturedPhotoRetry() {
+        _capturedPhotoRetry.value = null
+    }
+
     /**
-     * カメラで撮影した写真([AttachmentStorage.createCameraFile]で作った一時ファイル[photo])を添付する。
-     * 表示用のファイル名は追加した時刻から`IMG_yyyyMMdd_HHmmss`(拡張子は実際の画像形式から決める)とし、
-     * 添付できた場合のみ一時ファイルを削除する。空き容量不足等で添付できなかった場合は一時ファイルを残して
-     * [onFailed]を(メインスレッドで)呼ぶ(呼び出し元が確認ダイアログを出し直して再試行できるようにするため)。
+     * カメラで撮影した写真([AttachmentStorage.createCameraFile]で作った一時ファイル[photo])を[taskId]のタスクに
+     * 添付する。表示用のファイル名は追加した時刻から`IMG_yyyyMMdd_HHmmss`(拡張子は実際の画像形式から決める)とする。
+     * タスクは(プロセス復元直後はallTasksがまだ空のことがあるため)DBから直接読み直し、削除済みなら写真を破棄する。
+     * 一時ファイルは添付の登録まで完了した場合のみ削除し、空き容量不足等で添付できなかった場合は残したまま
+     * [capturedPhotoRetry]に積む(画面が確認ダイアログを出し直して再試行できるようにするため)。
      */
-    fun addCapturedPhoto(task: Task, photo: File, onFailed: () -> Unit) {
+    fun addCapturedPhoto(taskId: Long, photo: File) {
         val baseName = "IMG_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-        addAttachmentFrom(task, onFailed) { compressImages ->
-            AttachmentStorage.copyCameraPhotoToStorage(appContext, photo, baseName, compressImages)?.also {
-                if (AttachmentStorage.isCameraFile(appContext, photo)) photo.delete()
+        viewModelScope.launch {
+            val task = taskDao.getById(taskId)
+            if (task == null) {
+                Toast.makeText(appContext, "対象のタスクが見つからないため添付できませんでした", Toast.LENGTH_LONG).show()
+                withContext(Dispatchers.IO) { deleteCameraFile(photo) }
+                return@launch
+            }
+            registerAttachment(
+                task,
+                onFailed = { _capturedPhotoRetry.value = CapturedPhotoRetry(taskId, photo.absolutePath) },
+                onRegistered = { withContext(Dispatchers.IO) { deleteCameraFile(photo) } }
+            ) { compressImages ->
+                AttachmentStorage.copyCameraPhotoToStorage(appContext, photo, baseName, compressImages)
             }
         }
+    }
+
+    private fun deleteCameraFile(photo: File) {
+        if (AttachmentStorage.isCameraFile(appContext, photo)) photo.delete()
     }
 
     /**
      * [copy](`Dispatchers.IO`上で呼ぶ。引数は画像を縮小するか)で保存したファイルを[task]の添付として登録する。
-     * コピーできなかった場合は理由をToast表示して[onFailed]を呼ぶ。
+     * コピーまたはDBへの登録ができなかった場合は理由をToast表示して[onFailed]を呼び(登録に失敗した場合は
+     * コピー済みのファイルも削除する)、登録できた場合は[onRegistered]を呼ぶ。
      */
-    private fun addAttachmentFrom(
+    private suspend fun registerAttachment(
         task: Task,
         onFailed: () -> Unit = {},
+        onRegistered: suspend () -> Unit = {},
         copy: (compressImages: Boolean) -> AttachmentStorage.CopiedFile?
     ) {
-        viewModelScope.launch {
-            val copied = try {
-                withContext(Dispatchers.IO) {
-                    copy(_compressImagesEnabled.value)
-                }
-            } catch (e: StorageLimitException) {
-                Toast.makeText(appContext, "ファイルを添付できませんでした。${e.message}", Toast.LENGTH_LONG).show()
-                onFailed()
-                return@launch
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "添付ファイルのコピーに失敗しました", e)
-                null
+        val copied = try {
+            withContext(Dispatchers.IO) {
+                copy(_compressImagesEnabled.value)
             }
-            if (copied == null) {
-                Toast.makeText(appContext, "ファイルを添付できませんでした", Toast.LENGTH_LONG).show()
-                onFailed()
-                return@launch
-            }
-            val groupId = task.attachmentGroupId()
-            // 複数ファイルを同時に選んだ場合も、追加と保持件数を超えた分の削除を1件ずつ直列に行う
-            // (並行に数えると削除し過ぎたり、超過分が残ったりするため)。
-            val pruned = attachmentMutex.withLock {
+        } catch (e: StorageLimitException) {
+            Toast.makeText(appContext, "ファイルを添付できませんでした。${e.message}", Toast.LENGTH_LONG).show()
+            onFailed()
+            return
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "添付ファイルのコピーに失敗しました", e)
+            null
+        }
+        if (copied == null) {
+            Toast.makeText(appContext, "ファイルを添付できませんでした", Toast.LENGTH_LONG).show()
+            onFailed()
+            return
+        }
+        val groupId = task.attachmentGroupId()
+        // 複数ファイルを同時に選んだ場合も、追加と保持件数を超えた分の削除を1件ずつ直列に行う
+        // (並行に数えると削除し過ぎたり、超過分が残ったりするため)。nullは登録に失敗したことを表す。
+        val pruned = attachmentMutex.withLock {
+            try {
                 taskAttachmentDao.insert(
                     TaskAttachment(
                         taskId = groupId,
@@ -951,26 +982,39 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                         sizeBytes = copied.sizeBytes
                     )
                 )
-                // 繰り返しシリーズで「最新N件」を選んでいる場合、件数を超えた古い添付をDB行・実体とも削除する。
-                val keepCount = taskDao.getAttachmentKeepCountForGroup(groupId) ?: return@withLock emptyList<TaskAttachment>()
-                val toPrune = AttachmentRetention.attachmentsToPrune(taskAttachmentDao.getForTask(groupId), keepCount)
-                // DB行の削除と実体の削除の間でキャンセルされると参照の無いファイルが残るため、まとめて最後まで行う。
-                withContext(NonCancellable + Dispatchers.IO) {
-                    toPrune.forEach {
-                        taskAttachmentDao.delete(it)
-                        AttachmentStorage.delete(appContext, it.storedFileName)
-                    }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "添付ファイルの登録に失敗しました", e)
+                return@withLock null
+            }
+            // 繰り返しシリーズで「最新N件」を選んでいる場合、件数を超えた古い添付をDB行・実体とも削除する。
+            val keepCount = taskDao.getAttachmentKeepCountForGroup(groupId) ?: return@withLock emptyList<TaskAttachment>()
+            val toPrune = AttachmentRetention.attachmentsToPrune(taskAttachmentDao.getForTask(groupId), keepCount)
+            // DB行の削除と実体の削除の間でキャンセルされると参照の無いファイルが残るため、まとめて最後まで行う。
+            withContext(NonCancellable + Dispatchers.IO) {
+                toPrune.forEach {
+                    taskAttachmentDao.delete(it)
+                    AttachmentStorage.delete(appContext, it.storedFileName)
                 }
-                toPrune
             }
-            logOperation("添付ファイル追加", "${task.logLabel()} ${copied.fileName}", groupId)
-            if (pruned.isNotEmpty()) {
-                logOperation(
-                    "添付ファイル自動削除",
-                    "${task.logLabel()} 保持件数超過: ${pruned.joinToString("、") { it.fileName }}",
-                    groupId
-                )
-            }
+            toPrune
+        }
+        if (pruned == null) {
+            // DBに登録されなかったコピーは参照されないため残さない。
+            withContext(NonCancellable + Dispatchers.IO) { AttachmentStorage.delete(appContext, copied.storedFileName) }
+            Toast.makeText(appContext, "ファイルを添付できませんでした", Toast.LENGTH_LONG).show()
+            onFailed()
+            return
+        }
+        onRegistered()
+        logOperation("添付ファイル追加", "${task.logLabel()} ${copied.fileName}", groupId)
+        if (pruned.isNotEmpty()) {
+            logOperation(
+                "添付ファイル自動削除",
+                "${task.logLabel()} 保持件数超過: ${pruned.joinToString("、") { it.fileName }}",
+                groupId
+            )
         }
     }
 

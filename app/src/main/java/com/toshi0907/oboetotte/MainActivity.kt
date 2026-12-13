@@ -336,6 +336,7 @@ class MainActivity : ComponentActivity() {
                 Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
                     val tasks by taskViewModel.tasks.collectAsState()
                     val allTasks by taskViewModel.allTasks.collectAsState()
+                    val capturedPhotoRetry by taskViewModel.capturedPhotoRetry.collectAsState()
                     val lists by taskViewModel.lists.collectAsState()
                     val savedLocations by taskViewModel.savedLocations.collectAsState()
                     val vibrationPatterns by taskViewModel.vibrationPatterns.collectAsState()
@@ -533,7 +534,8 @@ class MainActivity : ComponentActivity() {
                         )
                     ) {
                         CameraAttachmentHost(
-                            allTasks = allTasks,
+                            retryRequest = capturedPhotoRetry,
+                            onRetryConsumed = taskViewModel::consumeCapturedPhotoRetry,
                             onAddCapturedPhoto = taskViewModel::addCapturedPhoto
                         ) { onLaunchCamera ->
                             when (currentScreen) {
@@ -5197,8 +5199,9 @@ fun EditTaskDialog(
  */
 @Composable
 private fun CameraAttachmentHost(
-    allTasks: List<Task>,
-    onAddCapturedPhoto: (task: Task, photo: File, onFailed: () -> Unit) -> Unit,
+    retryRequest: CapturedPhotoRetry?,
+    onRetryConsumed: () -> Unit,
+    onAddCapturedPhoto: (taskId: Long, photo: File) -> Unit,
     content: @Composable (onLaunchCamera: (Task) -> Unit) -> Unit
 ) {
     val context = LocalContext.current
@@ -5246,6 +5249,16 @@ private fun CameraAttachmentHost(
         }
     }
 
+    // 添付に失敗した写真(一時ファイルは残っている)は、確認ダイアログを出し直して再試行できるようにする。
+    LaunchedEffect(retryRequest) {
+        val retry = retryRequest ?: return@LaunchedEffect
+        if (File(retry.path).exists()) {
+            capturedTaskId = retry.taskId
+            capturedPath = retry.path
+        }
+        onRetryConsumed()
+    }
+
     content { task -> launchCamera(task.id) }
 
     val path = capturedPath
@@ -5260,20 +5273,7 @@ private fun CameraAttachmentHost(
             photo = photo,
             onAdd = {
                 clear()
-                val task = allTasks.find { it.id == taskId }
-                if (task == null) {
-                    // 確認中に対象のタスクが削除された場合。
-                    photo.delete()
-                    Toast.makeText(context, "対象のタスクが見つからないため添付できませんでした", Toast.LENGTH_LONG).show()
-                } else {
-                    onAddCapturedPhoto(task, photo) {
-                        // 空き容量不足等で添付できなかった場合は写真を残し、確認ダイアログを出し直して再試行できるようにする。
-                        if (photo.exists()) {
-                            capturedTaskId = taskId
-                            capturedPath = path
-                        }
-                    }
-                }
+                onAddCapturedPhoto(taskId, photo)
             },
             onRetake = {
                 clear()
@@ -5299,8 +5299,9 @@ private fun CapturedPhotoConfirmDialog(
     onRetake: () -> Unit,
     onCancel: () -> Unit
 ) {
-    val bitmap by produceState<Bitmap?>(initialValue = null, photo.absolutePath) {
-        value = withContext(Dispatchers.IO) { ImageCompressor.decodeOrientedPreview(photo, maxSize = 1080) }
+    // first: デコードが終わったか、second: デコード結果(失敗時はnull)。
+    val preview by produceState<Pair<Boolean, Bitmap?>>(initialValue = false to null, photo.absolutePath) {
+        value = true to withContext(Dispatchers.IO) { ImageCompressor.decodeOrientedPreview(photo, maxSize = 1080) }
     }
     AlertDialog(
         onDismissRequest = onCancel,
@@ -5308,7 +5309,7 @@ private fun CapturedPhotoConfirmDialog(
         title = { Text("撮影した写真") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val current = bitmap
+                val (decoded, current) = preview
                 if (current != null) {
                     Image(
                         bitmap = current.asImageBitmap(),
@@ -5318,6 +5319,8 @@ private fun CapturedPhotoConfirmDialog(
                             .fillMaxWidth()
                             .heightIn(max = 400.dp)
                     )
+                } else if (decoded) {
+                    Text("写真のプレビューを表示できません", color = MaterialTheme.colorScheme.error)
                 } else {
                     Text("読み込み中…")
                 }
