@@ -47,7 +47,7 @@ import org.json.JSONObject
  * バックアップファイルも引き続き読み込める。
  */
 object BackupManager {
-    private const val FORMAT_VERSION = 2
+    internal const val FORMAT_VERSION = 2
     private const val ENTRY_JSON = "backup.json"
     private const val ENTRY_ATTACHMENTS_DIR = "attachments"
     private const val ATTACHMENT_STAGING_DIR_NAME = "attachments_import_staging"
@@ -334,6 +334,11 @@ object BackupManager {
                 )
                 JSONObject(bytes.toString(Charsets.UTF_8))
             }
+        }
+
+        // 匿名化バックアップ(AnonymizedBackup)は内容を伏せているため復元の対象外。既存データに触れる前に中断する。
+        if (json.optBoolean(AnonymizedBackup.KEY_ANONYMIZED, false)) {
+            throw AnonymizedBackupImportException()
         }
 
         val listsJson = json.getJSONArray("lists")

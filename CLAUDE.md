@@ -87,6 +87,7 @@ GitHub Issueに対応する形で実装を行った場合は、対応内容のPR
 - タスクへのファイル添付: `docs/architecture/task-attachments.md`
 - ローカルバックアップ(エクスポート/インポート): `docs/architecture/local-backup.md`
 - クラウド自動バックアップ: `docs/architecture/cloud-backup.md`
+- 匿名化バックアップ: `docs/architecture/anonymized-backup.md`
 - ホーム画面ウィジェット: `docs/architecture/home-widget.md`
 - 共有によるタスク追加: `docs/architecture/share-task.md`
 - アプリ内アップデート: `docs/architecture/app-update.md`

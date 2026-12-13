@@ -36,6 +36,10 @@ object CloudBackupSettings {
     private const val KEY_BACKUP_MINUTE = "backup_minute"
     private const val KEY_SCHEDULE_VERSION = "schedule_version"
     private const val KEY_ORPHAN_FILE_NAMES = "orphan_file_names"
+    private const val KEY_ANONYMIZED_ENABLED = "anonymized_enabled"
+    private const val KEY_ANONYMIZED_LAST_AT = "anonymized_last_at"
+    private const val KEY_ANONYMIZED_LAST_RESULT = "anonymized_last_result"
+    private const val KEY_ANONYMIZED_LAST_ERROR = "anonymized_last_error"
 
     private fun prefs(context: Context): SharedPreferences =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -119,6 +123,41 @@ object CloudBackupSettings {
             .putLong(KEY_LAST_BACKUP_AT, at)
             .putString(KEY_LAST_BACKUP_RESULT, result.name)
             .putString(KEY_LAST_BACKUP_ERROR, error)
+            .apply()
+    }
+
+    /**
+     * クラウド自動バックアップの実行時に、匿名化バックアップ([AnonymizedBackup])も同じフォルダへ
+     * 作成するか(Issue #168)。既定はOFF。
+     */
+    fun isAnonymizedEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_ANONYMIZED_ENABLED, false)
+
+    fun setAnonymizedEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_ANONYMIZED_ENABLED, enabled).apply()
+    }
+
+    fun getAnonymizedLastAt(context: Context): Long? {
+        val value = prefs(context).getLong(KEY_ANONYMIZED_LAST_AT, -1L)
+        return if (value < 0) null else value
+    }
+
+    fun getAnonymizedLastResult(context: Context): CloudBackupResult? {
+        val name = prefs(context).getString(KEY_ANONYMIZED_LAST_RESULT, null)
+        return CloudBackupResult.entries.find { it.name == name }
+    }
+
+    fun getAnonymizedLastError(context: Context): String? =
+        prefs(context).getString(KEY_ANONYMIZED_LAST_ERROR, null)
+
+    /**
+     * 匿名化バックアップの定期作成の結果。通常バックアップの結果([recordResult])とは別に記録し、
+     * 匿名化側の失敗が通常バックアップの成否・再試行に影響しないようにする。
+     */
+    fun recordAnonymizedResult(context: Context, result: CloudBackupResult, at: Long, error: String? = null) {
+        prefs(context).edit()
+            .putLong(KEY_ANONYMIZED_LAST_AT, at)
+            .putString(KEY_ANONYMIZED_LAST_RESULT, result.name)
+            .putString(KEY_ANONYMIZED_LAST_ERROR, error)
             .apply()
     }
 
