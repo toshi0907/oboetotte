@@ -3,7 +3,10 @@ package com.toshi0907.oboetotte.backup
 import android.content.Context
 import android.net.Uri
 import com.toshi0907.oboetotte.Checklist
+import com.toshi0907.oboetotte.RepeatRule
 import com.toshi0907.oboetotte.data.AppDatabase
+import com.toshi0907.oboetotte.data.TaskTags
+import com.toshi0907.oboetotte.oplog.OperationLogSource
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -56,6 +59,9 @@ object AnonymizedBackup {
         val vibrationPatterns = db.vibrationPatternDao().getAll().first()
         val operationLogs = db.operationLogDao().getAll().first()
         val notificationLogs = db.notificationLogDao().getAll().first()
+        // タスクとタグは別々に読むため、その合間に削除されたタグへの参照がタスクに残りうる。
+        // 匿名化バックアップは復元しない(インポート時の除去が働かない)ため、書き出し時に取り除く。
+        val tagIds = tags.map { it.id }.toSet()
 
         return JSONObject().apply {
             put("version", BackupManager.FORMAT_VERSION)
@@ -74,13 +80,23 @@ object AnonymizedBackup {
                             put("dueAt", task.dueAt ?: JSONObject.NULL)
                             put("listId", task.listId ?: JSONObject.NULL)
                             put("parentTaskId", task.parentTaskId ?: JSONObject.NULL)
-                            put("repeatRule", task.repeatRule ?: JSONObject.NULL)
-                            put("repeatDaysOfWeek", task.repeatDaysOfWeek ?: JSONObject.NULL)
+                            // 文字列のカテゴリ値・日付は、インポートしたバックアップ経由で任意の文字列が
+                            // 入りうるため、既知の値・正規化した形式のみ残す(それ以外は不明扱い)。
+                            put("repeatRule", task.repeatRule?.let { categorical(it, REPEAT_RULES) } ?: JSONObject.NULL)
+                            put(
+                                "repeatDaysOfWeek",
+                                task.repeatDaysOfWeek?.let { RepeatRule.formatDaysOfWeek(RepeatRule.parseDaysOfWeek(it)) }
+                                    ?: JSONObject.NULL
+                            )
                             put("repeatIntervalDays", task.repeatIntervalDays ?: JSONObject.NULL)
-                            put("repeatDates", task.repeatDates ?: JSONObject.NULL)
+                            put(
+                                "repeatDates",
+                                task.repeatDates?.let { RepeatRule.formatDates(RepeatRule.parseDates(it)) }
+                                    ?: JSONObject.NULL
+                            )
                             put("skipHolidays", task.skipHolidays)
-                            put("pauseStartDate", task.pauseStartDate ?: JSONObject.NULL)
-                            put("pauseEndDate", task.pauseEndDate ?: JSONObject.NULL)
+                            put("pauseStartDate", RepeatRule.parseDate(task.pauseStartDate)?.toString() ?: JSONObject.NULL)
+                            put("pauseEndDate", RepeatRule.parseDate(task.pauseEndDate)?.toString() ?: JSONObject.NULL)
                             // 緯度経度・場所の名称は含めず、利用有無と設定値のみ残す。
                             put("hasLocation", task.latitude != null && task.longitude != null)
                             put("radiusMeters", task.radiusMeters ?: JSONObject.NULL)
@@ -94,7 +110,11 @@ object AnonymizedBackup {
                             put("notifyOnlyMode", task.notifyOnlyMode)
                             put("vibrationPatternId", task.vibrationPatternId ?: JSONObject.NULL)
                             put("completedAt", task.completedAt ?: JSONObject.NULL)
-                            put("tagIds", task.tagIds ?: JSONObject.NULL)
+                            put(
+                                "tagIds",
+                                task.tagIds?.let { ids -> TaskTags.format(TaskTags.parse(ids).filter { it in tagIds }) }
+                                    ?: JSONObject.NULL
+                            )
                             put("postponeCount", task.postponeCount)
                             put("attachmentKeepCount", task.attachmentKeepCount ?: JSONObject.NULL)
                         }
@@ -149,7 +169,7 @@ object AnonymizedBackup {
                         JSONObject()
                             .put("id", log.id)
                             .put("timestamp", log.timestamp)
-                            .put("source", log.source)
+                            .put("source", categorical(log.source, OPERATION_LOG_SOURCES))
                             .put("action", log.action)
                             .put("detail", textInfo(log.detail))
                             .put("taskGroupId", log.taskGroupId ?: JSONObject.NULL)
@@ -174,6 +194,29 @@ object AnonymizedBackup {
             )
         }
     }
+
+    /** 匿名化バックアップに残すカテゴリ値が既知の値でない場合の置き換え先。 */
+    const val UNKNOWN_CATEGORY = "UNKNOWN"
+
+    private val REPEAT_RULES = setOf(
+        RepeatRule.DAILY,
+        RepeatRule.WEEKLY,
+        RepeatRule.WEEKLY_DAYS,
+        RepeatRule.MONTHLY,
+        RepeatRule.AFTER_COMPLETION,
+        RepeatRule.CUSTOM_DATES
+    )
+
+    private val OPERATION_LOG_SOURCES = setOf(
+        OperationLogSource.APP,
+        OperationLogSource.NOTIFICATION,
+        OperationLogSource.WIDGET,
+        OperationLogSource.SHARE,
+        OperationLogSource.AUTO
+    )
+
+    private fun categorical(value: String, known: Set<String>): String =
+        if (value in known) value else UNKNOWN_CATEGORY
 
     private fun textInfo(text: String): JSONObject = JSONObject().put("len", anonymizedLength(text))
 

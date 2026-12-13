@@ -10,6 +10,8 @@
 - 添付ファイル: 実体と`fileName`/`storedFileName`を含めず、`id`/`taskId`/`mimeType`/`sizeBytes`/`createdAt`のみ。
 - 操作ログ(`operationLogs`): `source`(経路)・`action`(種別)・`timestamp`・`taskGroupId`は残す。
 - 通知履歴(`notificationLogs`。通常バックアップには無い): 発火条件の文字列には位置情報の場所の名称が含まれうるため文字列は文字数のみにし、代わりに`NotificationConditionInfo.from`で取り出した`type`(期限到達/スヌーズ経由の再通知/オートスヌーズ経由の再通知/位置情報到着/位置情報離脱/週次の見直し/不明)・`notifyOnly`(通知のみモードの期限・スヌーズ通知か)・`radiusMeters`(位置情報の通知の半径)を残す。通知履歴にはタスクIDが無いため、タスクとは紐づかない。発火条件の文言(`ReminderReceiver`/`GeofenceConfirmWorker`/`NoDueReviewReceiver`)を変える際は`NotificationConditionInfo`の判定も合わせて直すこと。
+- カテゴリ値・日付: インポートしたバックアップ経由で任意の文字列が入りうるため、タスクの`repeatRule`と操作ログの`source`は既知の値以外を`UNKNOWN`に置き換え、`repeatDaysOfWeek`/`repeatDates`/`pauseStartDate`/`pauseEndDate`は解釈できる値だけを正規化した形式で残す。操作ログの`action`はアプリが固定の文言で記録するためそのまま残す。
+- タスクの`tagIds`は、書き出し時にタグ一覧に無い(タスクとタグの読み込みの合間に削除された)IDを取り除く(匿名化バックアップはインポートしないため、通常バックアップのようにインポート時に除去する機会が無い)。
 - 位置情報の更新履歴(デバッグ用)は含めない。
 
 **作成方法**: (1) 設定画面の「匿名化バックアップ」セクションの「匿名化バックアップを作成」ボタンから、`MainActivity`の`exportAnonymizedBackupLauncher`(`ActivityResultContracts.CreateDocument("application/json")`、既定のファイル名`oboetotte_anonymized_*.json`)で保存先を毎回選んで作成する。(2) 「クラウド自動バックアップ時にも作成」の`FilterChip`(`CloudBackupSettings.isAnonymizedEnabled`、既定OFF。クラウド自動バックアップの保存先フォルダが未設定の間はONにできない)をONにすると、`CloudBackupRunner.runAnonymizedIfEnabled`(定期実行の`CloudBackupWorker`・「今すぐバックアップ」の両方から呼ぶ)が同じフォルダへ`oboetotte_cloud_anonymized_*.json`を作成する(`docs/architecture/cloud-backup.md`と同じ一時ファイル→古いファイルの削除→作成・コピー・再試行の手順)。保持件数は通常バックアップと同じ設定値を使い、プレフィックスごとに別々に数える(通常バックアップの`oboetotte_cloud_backup_`とは前方一致しないプレフィックス)。
