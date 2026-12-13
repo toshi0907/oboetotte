@@ -430,8 +430,6 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
     private val _cloudBackupLastError = MutableStateFlow(CloudBackupSettings.getLastBackupError(application))
     val cloudBackupLastError: StateFlow<String?> = _cloudBackupLastError
 
-    // 「今すぐバックアップ」の実行中かどうか。保存先への書き込みは失敗時に待機を挟んで再試行する
-    // ため完了まで数十秒かかることがあり、その間ボタンを無効化して実行中であることを表示する。
     private val _anonymizedBackupEnabled = MutableStateFlow(CloudBackupSettings.isAnonymizedEnabled(application))
     val anonymizedBackupEnabled: StateFlow<Boolean> = _anonymizedBackupEnabled
 
@@ -445,6 +443,8 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
     private val _anonymizedBackupLastError = MutableStateFlow(CloudBackupSettings.getAnonymizedLastError(application))
     val anonymizedBackupLastError: StateFlow<String?> = _anonymizedBackupLastError
 
+    // 「今すぐバックアップ」の実行中かどうか。保存先への書き込みは失敗時に待機を挟んで再試行する
+    // ため完了まで数十秒かかることがあり、その間ボタンを無効化して実行中であることを表示する。
     private val _cloudBackupRunning = MutableStateFlow(false)
     val cloudBackupRunning: StateFlow<Boolean> = _cloudBackupRunning
 
@@ -1406,7 +1406,9 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 val success = CloudBackupRunner.run(appContext, OperationLogSource.APP)
+                // 通常バックアップの結果は匿名化バックアップの作成を待たずに知らせる。
                 onResult(success)
+                CloudBackupRunner.runAnonymizedIfEnabled(appContext, OperationLogSource.APP)
             } finally {
                 _cloudBackupRunning.value = false
             }

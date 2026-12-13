@@ -13,6 +13,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
+import android.util.Log
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -273,7 +274,13 @@ class MainActivity : ComponentActivity() {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    OperationLogger.log(this@MainActivity, OperationLogSource.APP, "匿名化バックアップの作成", "失敗")
+                    Log.e("MainActivity", "匿名化バックアップの作成に失敗しました", e)
+                    OperationLogger.log(
+                        this@MainActivity,
+                        OperationLogSource.APP,
+                        "匿名化バックアップの作成",
+                        "失敗: ${e.javaClass.simpleName}${e.message?.let { " $it" }.orEmpty()}"
+                    )
                     Toast.makeText(this@MainActivity, "匿名化バックアップの作成に失敗しました", Toast.LENGTH_SHORT).show()
                 }
             }
@@ -2555,7 +2562,10 @@ fun SettingsScreen(
             FilterChip(
                 selected = anonymizedBackupEnabled,
                 onClick = { onSetAnonymizedBackupEnabled(!anonymizedBackupEnabled) },
-                label = { Text("クラウド自動バックアップ時にも作成") }
+                label = { Text("クラウド自動バックアップ時にも作成") },
+                // 定期作成はクラウド自動バックアップの保存先フォルダへ行うため、未設定の間は切り替えられない
+                // (ONのまま保存先が解除されることは無いが、念のためOFFへ戻す操作は常にできるようにする)。
+                enabled = cloudBackupFolderUri != null || anonymizedBackupEnabled
             )
             if (anonymizedBackupLastAt != null) {
                 val resultLabel = when (anonymizedBackupLastResult) {

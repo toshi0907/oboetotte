@@ -24,8 +24,8 @@ import kotlinx.coroutines.withContext
  * 保存先フォルダへの書き込みは、プロバイダの一時的な失敗に備えて最大[MAX_WRITE_ATTEMPTS]回まで
  * 待機を挟みつつ再試行する。実行結果(成功/失敗)は[run]の`source`(手動/自動)付きで操作ログに記録する。
  *
- * 匿名化バックアップの定期作成が有効な場合([CloudBackupSettings.isAnonymizedEnabled])は、続けて
- * [AnonymizedBackup]のJSONも同じ手順(一時ファイル→古いファイルの削除→作成・コピー)で同じフォルダへ
+ * 匿名化バックアップの定期作成が有効な場合([CloudBackupSettings.isAnonymizedEnabled])は、
+ * [runAnonymizedIfEnabled]で[AnonymizedBackup]のJSONも同じ手順(一時ファイル→古いファイルの削除→作成・コピー)で同じフォルダへ
  * 別のファイル名プレフィックスで作成する。保持件数は通常バックアップと同じ設定値を使うが、件数は
  * プレフィックスごとに別々に数える。匿名化側の結果は通常バックアップとは別に記録し、[run]の戻り値
  * (=定期実行の再試行の判断)には影響させない。
@@ -79,16 +79,23 @@ object CloudBackupRunner {
             "失敗" + CloudBackupSettings.getLastBackupError(context)?.let { ": $it" }.orEmpty()
         }
         OperationLogger.log(context, source, "クラウドバックアップ", detail)
-        if (CloudBackupSettings.isAnonymizedEnabled(context)) {
-            val anonymizedSuccess = runAnonymizedInternal(context)
-            val anonymizedDetail = if (anonymizedSuccess) {
-                "成功"
-            } else {
-                "失敗" + CloudBackupSettings.getAnonymizedLastError(context)?.let { ": $it" }.orEmpty()
-            }
-            OperationLogger.log(context, source, "匿名化バックアップ", anonymizedDetail)
-        }
         return success
+    }
+
+    /**
+     * 匿名化バックアップの定期作成が有効なら、保存先フォルダへ匿名化バックアップを作成する。
+     * 結果は通常バックアップとは別に記録し、戻り値も返さない(通常バックアップの成否・再試行の判断に
+     * 影響させないため)。無効なら何もしない。
+     */
+    suspend fun runAnonymizedIfEnabled(context: Context, source: String) {
+        if (!CloudBackupSettings.isAnonymizedEnabled(context)) return
+        val success = runAnonymizedInternal(context)
+        val detail = if (success) {
+            "成功"
+        } else {
+            "失敗" + CloudBackupSettings.getAnonymizedLastError(context)?.let { ": $it" }.orEmpty()
+        }
+        OperationLogger.log(context, source, "匿名化バックアップ", detail)
     }
 
     private suspend fun runAnonymizedInternal(context: Context): Boolean = withContext(Dispatchers.IO) {

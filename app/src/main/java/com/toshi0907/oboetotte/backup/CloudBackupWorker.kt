@@ -17,6 +17,13 @@ class CloudBackupWorker(
 
     override suspend fun doWork(): Result {
         if (!CloudBackupSettings.isEnabled(applicationContext)) return Result.success()
+        // 匿名化バックアップは定期実行1回につき最初の試行でのみ作成する(通常バックアップの失敗による
+        // 再試行のたびに作成すると、保持件数の枠を同じ日のファイルで使い切ってしまうため)。通常バック
+        // アップより先に行うのは、匿名化側の処理中にワーカーが停止・再実行された場合に、成功済みの
+        // 通常バックアップを重複して作成しないようにするため(再実行時は匿名化側を省いて通常のみ行う)。
+        if (runAttemptCount == 0) {
+            CloudBackupRunner.runAnonymizedIfEnabled(applicationContext, OperationLogSource.AUTO)
+        }
         val succeeded = CloudBackupRunner.run(applicationContext, OperationLogSource.AUTO)
         return when {
             succeeded -> Result.success()
