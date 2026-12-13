@@ -3,11 +3,13 @@ package com.toshi0907.oboetotte.attachment
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
 import com.toshi0907.oboetotte.data.TaskAttachment
 import java.io.File
+import java.io.InputStream
 import java.util.UUID
 
 /**
@@ -20,6 +22,11 @@ object AttachmentStorage {
     private const val DIR_NAME = "attachments"
     private const val FILE_PROVIDER_AUTHORITY_SUFFIX = ".fileprovider"
     private const val MAX_EXTENSION_LENGTH = 10
+
+    /** カメラで撮影した写真の一時保存先(`cacheDir`配下。`res/xml/file_paths.xml`の`camera`と対応)。 */
+    private const val CAMERA_DIR_NAME = "camera"
+    private const val CAMERA_MIME_TYPE = "image/jpeg"
+    private const val CAMERA_FILE_MAX_AGE_MILLIS = 24L * 60 * 60 * 1000
 
     /**
      * 添付ファイル1件あたりの上限サイズ。写真(数MB)・PDF・Office文書・短い動画は十分収まり、
@@ -70,6 +77,56 @@ object AttachmentStorage {
         if (!isAllowedSourceUri(context, uri)) return null
         val resolver = context.contentResolver
         val originalName = queryFileName(context, uri) ?: uri.lastPathSegment ?: "file"
+        return storeStream(context, originalName, compressImages, { resolver.getType(uri) }) {
+            resolver.openInputStream(uri)
+        }
+    }
+
+    /**
+     * カメラで撮影した一時ファイル[photo]([createCameraFile]で作ったもの)を添付ファイルとして端末内に
+     * コピーする。[photo]が撮影用の一時ディレクトリ直下のファイルでない場合はコピーせずnullを返す。
+     * 表示用のファイル名は[baseName]に実際の画像形式の拡張子を付けたもの(`ACTION_IMAGE_CAPTURE`の出力は
+     * 通常JPEGだが、HEIF等で保存するカメラアプリもあるため、ファイルの中身から判定する)。
+     * [photo]自体は削除しないため、呼び出し元が後片付けする。サイズ上限・画像の縮小は[copyToStorage]と同じ。
+     */
+    fun copyCameraPhotoToStorage(
+        context: Context,
+        photo: File,
+        baseName: String,
+        compressImages: Boolean = false
+    ): CopiedFile? {
+        if (!isCameraFile(context, photo) || !photo.isFile) return null
+        val (mimeType, extension) = cameraPhotoType(photo)
+        return storeStream(context, "$baseName.$extension", compressImages, { mimeType }) { photo.inputStream() }
+    }
+
+    /** 撮影した写真のMIMEタイプと拡張子。判定できない形式はJPEGとみなす。 */
+    private fun cameraPhotoType(photo: File): Pair<String, String> {
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        try {
+            BitmapFactory.decodeFile(photo.path, options)
+        } catch (e: Exception) {
+            // 判定できない場合はJPEGとみなす。
+        }
+        return when (options.outMimeType?.lowercase()) {
+            "image/heic", "image/heif" -> "image/heic" to "heic"
+            "image/png" -> "image/png" to "png"
+            "image/webp" -> "image/webp" to "webp"
+            else -> CAMERA_MIME_TYPE to "jpg"
+        }
+    }
+
+    /**
+     * [openInput]の内容を[originalName]の添付ファイルとして保存する([copyToStorage]・
+     * [copyCameraPhotoToStorage]の共通処理)。[mimeTypeOf]はコピー完了後に評価する。
+     */
+    private fun storeStream(
+        context: Context,
+        originalName: String,
+        compressImages: Boolean,
+        mimeTypeOf: () -> String?,
+        openInput: () -> InputStream?
+    ): CopiedFile? {
         val extension = safeExtension(originalName)
         val storedFileName = if (extension.isNotEmpty()) {
             "${UUID.randomUUID()}.$extension"
@@ -77,7 +134,7 @@ object AttachmentStorage {
             UUID.randomUUID().toString()
         }
         val destination = file(context, storedFileName)
-        val input = resolver.openInputStream(uri) ?: return null
+        val input = openInput() ?: return null
         try {
             input.use { inStream ->
                 destination.outputStream().use { outStream ->
@@ -89,7 +146,7 @@ object AttachmentStorage {
                     )
                 }
             }
-            val mimeType = resolver.getType(uri)
+            val mimeType = mimeTypeOf()
             // 縮小後のファイルを書き出す間は元のファイルも残るため、空き容量の下限を割り込みそうなら縮小しない。
             if (compressImages && context.filesDir.usableSpace - destination.length() >= MIN_FREE_SPACE_BYTES) {
                 var compressedName: String? = null
@@ -124,6 +181,32 @@ object AttachmentStorage {
             throw e
         }
     }
+
+    /**
+     * カメラアプリに撮影させる一時ファイルを`cacheDir/camera/`に作る(中身は空。添付時に
+     * [copyCameraPhotoToStorage]で`filesDir/attachments/`へコピーし、一時ファイルは削除する)。
+     * 撮影中にアプリが終了した等で残った古い一時ファイルは、ここで[CAMERA_FILE_MAX_AGE_MILLIS]を
+     * 過ぎたものだけ削除する(撮影直後で添付処理中のファイルを消さないため)。
+     */
+    fun createCameraFile(context: Context): File {
+        val dir = cameraDirectory(context)
+        val now = System.currentTimeMillis()
+        dir.listFiles()?.forEach { file ->
+            if (now - file.lastModified() > CAMERA_FILE_MAX_AGE_MILLIS) file.delete()
+        }
+        return File(dir, "${UUID.randomUUID()}.jpg").apply { createNewFile() }
+    }
+
+    /** [createCameraFile]で作った一時ファイルを、カメラアプリへ書き込ませるためのcontent Uri。 */
+    fun cameraUri(context: Context, photo: File): Uri =
+        FileProvider.getUriForFile(context, context.packageName + FILE_PROVIDER_AUTHORITY_SUFFIX, photo)
+
+    /** [file]が撮影用の一時ディレクトリ直下のファイルか(撮影用以外の内部ファイルを誤って扱わないため)。 */
+    fun isCameraFile(context: Context, file: File): Boolean =
+        file.canonicalFile.parentFile == cameraDirectory(context).canonicalFile
+
+    private fun cameraDirectory(context: Context): File =
+        File(context.cacheDir, CAMERA_DIR_NAME).apply { mkdirs() }
 
     /**
      * 添付ファイルのコピー元として受け付けてよいUriか。`content://`のみを許可し、そのうち
