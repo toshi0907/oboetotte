@@ -62,14 +62,31 @@ object NoDueReviewScheduler {
                 if (NoDueReviewSettings.isEnabled(context)) setAlarm(context, stored!!) else cancel(context)
             }.onFailure { Log.w(TAG, "見直し通知のアラームの立て直しに失敗しました", it) }
             false
+        } else if (!NoDueReviewSettings.isEnabled(context)) {
+            // 無効化されていれば確保せずキャンセルのみ行い、通知させない(後から再度有効化されても、
+            // 確保していない発火が通知を出すことはない)。
+            runCatching { cancel(context) }
+                .onFailure { Log.w(TAG, "見直し通知のアラームのキャンセルに失敗しました", it) }
+            false
         } else {
-            // 無効化されていればキャンセルとして働く(通知の要否は呼び出し元が設定を見て判断する)。
-            // 確保(次回時刻の保存)はアラームの予約より先に同期的に書き込むため、予約に失敗しても
-            // 確保は済んでおり、今回の回は通知する(次回はアプリ起動時のensureScheduledで立て直す)。
-            runCatching {
-                scheduleNext(context, ZonedDateTime.now().plusSeconds(RESCHEDULE_MARGIN_SECONDS), sync = true)
-            }.onFailure { Log.w(TAG, "見直し通知の翌週分の予約に失敗しました", it) }
-            true
+            val triggerAt = computeNextTriggerAt(context, ZonedDateTime.now().plusSeconds(RESCHEDULE_MARGIN_SECONDS))
+            // 確保(次回時刻の保存)はアラームの予約より先に同期的に書き込む。
+            if (!NoDueReviewSettings.setNextTriggerAt(context, triggerAt, sync = true)) {
+                // 永続化に失敗した場合は確保できていないため通知しない。commit()はメモリ上の値を先に
+                // 更新するため、元の(過ぎた)時刻に戻して、次回のアプリ起動時のensureScheduledによる
+                // 即時配信で今回の回をやり直せるようにする。アラームは翌週分を予約しておく。
+                Log.w(TAG, "見直し通知の次回時刻の保存に失敗したため、今回の通知を見送ります")
+                NoDueReviewSettings.setNextTriggerAt(context, stored)
+                runCatching { setAlarm(context, triggerAt) }
+                    .onFailure { Log.w(TAG, "見直し通知の翌週分の予約に失敗しました", it) }
+                false
+            } else {
+                // 確保は済んでいるため、アラームの予約に失敗しても今回の回は通知する
+                // (次回はアプリ起動時のensureScheduledで立て直す)。
+                runCatching { setAlarm(context, triggerAt) }
+                    .onFailure { Log.w(TAG, "見直し通知の翌週分の予約に失敗しました", it) }
+                true
+            }
         }
     }
 
@@ -106,23 +123,23 @@ object NoDueReviewScheduler {
         NoDueReviewSettings.setNextTriggerAt(context, null)
     }
 
-    /** [sync]が`true`なら次回時刻を同期的に書き込む(受信処理の確保用。メインスレッドからは`false`で呼ぶ)。 */
-    private fun scheduleNext(context: Context, from: ZonedDateTime, sync: Boolean = false) {
+    private fun scheduleNext(context: Context, from: ZonedDateTime) {
         if (!NoDueReviewSettings.isEnabled(context)) {
             cancel(context)
             return
         }
-        val triggerAt = nextTriggerAt(
+        val triggerAt = computeNextTriggerAt(context, from)
+        NoDueReviewSettings.setNextTriggerAt(context, triggerAt)
+        setAlarm(context, triggerAt)
+    }
+
+    private fun computeNextTriggerAt(context: Context, from: ZonedDateTime): Long =
+        nextTriggerAt(
             now = from,
             dayOfWeek = NoDueReviewSettings.getDayOfWeek(context),
             hour = NoDueReviewSettings.getHour(context),
             minute = NoDueReviewSettings.getMinute(context)
         ).toInstant().toEpochMilli()
-        if (!NoDueReviewSettings.setNextTriggerAt(context, triggerAt, sync)) {
-            Log.w(TAG, "見直し通知の次回時刻の保存に失敗しました")
-        }
-        setAlarm(context, triggerAt)
-    }
 
     private fun setAlarm(context: Context, triggerAt: Long) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
