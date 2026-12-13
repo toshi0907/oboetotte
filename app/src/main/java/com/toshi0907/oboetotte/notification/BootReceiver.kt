@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.toshi0907.oboetotte.data.AppDatabase
+import com.toshi0907.oboetotte.review.NoDueReviewScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -36,6 +37,8 @@ class BootReceiver : BroadcastReceiver() {
                 val taskDao = AppDatabase.getInstance(context).taskDao()
                 taskDao.getPendingWithDueDate().forEach { task -> ReminderScheduler.schedule(context, task) }
                 taskDao.getPendingWithLocation().forEach { task -> LocationReminderManager.register(context, task) }
+                // 期限なしタスクの週次見直し通知のアラームも再起動で消えるため立て直す(無効ならキャンセルのみ)。
+                NoDueReviewScheduler.schedule(context)
             } finally {
                 pendingResult.finish()
             }
