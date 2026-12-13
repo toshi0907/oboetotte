@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
@@ -158,10 +159,14 @@ import com.toshi0907.oboetotte.ui.theme.Green80
 import com.toshi0907.oboetotte.ui.theme.OboetotteTheme
 import com.toshi0907.oboetotte.update.AppUpdateChecker
 import com.toshi0907.oboetotte.holiday.HolidaySyncScheduler
+import com.toshi0907.oboetotte.review.NoDueReviewScheduler
+import com.toshi0907.oboetotte.review.NoDueReviewSettings
+import com.toshi0907.oboetotte.review.japaneseLabel
 import com.toshi0907.oboetotte.update.AppUpdateCheckScheduler
 import com.toshi0907.oboetotte.update.AppUpdateCheckSettings
 import com.toshi0907.oboetotte.update.AppUpdateInstaller
 import java.io.File
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -185,6 +190,12 @@ private enum class MainScreen { Tasks, Settings, OperationLog }
  */
 class OpenTaskRequest(val task: Task)
 
+/**
+ * アプリ外(期限なしタスクの見直し通知)から、カレンダー表示・ダイアログを閉じてタスク一覧を表示させる要求。
+ * 同じ要求の連続でも[TaskScreen]の`LaunchedEffect`が再実行されるよう、要求ごとに別インスタンスを作る。
+ */
+class ShowTaskListRequest
+
 class MainActivity : ComponentActivity() {
     private val taskViewModel: TaskViewModel by viewModels()
 
@@ -193,6 +204,12 @@ class MainActivity : ComponentActivity() {
      * DBから読み直して[OpenTaskRequest]に変換した後`null`に戻す。
      */
     private var pendingOpenTaskId by mutableStateOf<Long?>(null)
+
+    /**
+     * アプリ外([noDueReviewIntent])から「期限なし」フィルタのみを適用したタスク一覧を開く要求が
+     * 来ているか。`setContent`内で[TaskViewModel.showOnlyNoDueTasks]を適用した後`false`に戻す。
+     */
+    private var pendingNoDueReview by mutableStateOf(false)
 
     private val requestNotificationPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -261,8 +278,12 @@ class MainActivity : ComponentActivity() {
         // 処理待ちの要求(DB読み直し中に再生成された場合)はsavedInstanceStateから引き継ぐ。
         if (savedInstanceState == null) {
             consumeOpenTaskIntent(intent)
-        } else if (savedInstanceState.containsKey(STATE_PENDING_OPEN_TASK_ID)) {
-            pendingOpenTaskId = savedInstanceState.getLong(STATE_PENDING_OPEN_TASK_ID)
+            consumeNoDueReviewIntent(intent)
+        } else {
+            if (savedInstanceState.containsKey(STATE_PENDING_OPEN_TASK_ID)) {
+                pendingOpenTaskId = savedInstanceState.getLong(STATE_PENDING_OPEN_TASK_ID)
+            }
+            pendingNoDueReview = savedInstanceState.getBoolean(STATE_PENDING_NO_DUE_REVIEW, false)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(
@@ -292,6 +313,10 @@ class MainActivity : ComponentActivity() {
                         taskViewModel.locationTrackingIntervalMinutes.collectAsState()
                     val dueTimePresets by taskViewModel.dueTimePresets.collectAsState()
                     val postponeHighlightThreshold by taskViewModel.postponeHighlightThreshold.collectAsState()
+                    val noDueReviewEnabled by taskViewModel.noDueReviewEnabled.collectAsState()
+                    val noDueReviewDayOfWeek by taskViewModel.noDueReviewDayOfWeek.collectAsState()
+                    val noDueReviewHour by taskViewModel.noDueReviewHour.collectAsState()
+                    val noDueReviewMinute by taskViewModel.noDueReviewMinute.collectAsState()
                     val cloudBackupEnabled by taskViewModel.cloudBackupEnabled.collectAsState()
                     val cloudBackupFolderUri by taskViewModel.cloudBackupFolderUri.collectAsState()
                     val cloudBackupRetentionCount by taskViewModel.cloudBackupRetentionCount.collectAsState()
@@ -327,6 +352,21 @@ class MainActivity : ComponentActivity() {
                         }
                         // 最後に戻す(先に戻すとこのLaunchedEffect自体がキャンセルされるため)。
                         pendingOpenTaskId = null
+                    }
+                    var showTaskListRequest by remember { mutableStateOf<ShowTaskListRequest?>(null) }
+                    val noDueReview = pendingNoDueReview
+                    LaunchedEffect(noDueReview) {
+                        if (!noDueReview) return@LaunchedEffect
+                        // 先に届いていたタスク詳細を開く要求(DB読み直し中・表示待ち)は破棄し、
+                        // 後から古い詳細ダイアログが一覧の上に開かないようにする。
+                        pendingOpenTaskId = null
+                        openTaskRequest = null
+                        // 期限なしタスクの見直し通知のタップ: リスト・タグの絞り込みを解除し、
+                        // 表示フィルタを「期限なし」のみにした一覧を表示する。
+                        taskViewModel.showOnlyNoDueTasks()
+                        currentScreen = MainScreen.Tasks
+                        showTaskListRequest = ShowTaskListRequest()
+                        pendingNoDueReview = false
                     }
                     var exactAlarmPermissionGranted by remember {
                         mutableStateOf(ReminderScheduler.canScheduleExactAlarms(context))
@@ -401,6 +441,12 @@ class MainActivity : ComponentActivity() {
                         // を起動する。既に動作中なら何もしない。
                         CompletedTaskCleanup.run(context)
                         CompletedTaskCleanupScheduler.ensureScheduled(context)
+                    }
+                    LaunchedEffect(Unit) {
+                        // 期限なしタスクの週次見直し通知が有効なら、アラームが確実に予約されているよう
+                        // 起動のたびに保存済みの発火時刻で立て直す(強制停止等でアラームが消えた場合の保険。
+                        // 無効ならキャンセルのみ)。
+                        NoDueReviewScheduler.ensureScheduled(context)
                     }
                     LaunchedEffect(Unit) {
                         // しばらく操作が無く記録時の自動削除が走っていない場合に備え、起動のたびに
@@ -491,6 +537,8 @@ class MainActivity : ComponentActivity() {
                                 onOpenSettings = { currentScreen = MainScreen.Settings },
                                 openTaskRequest = openTaskRequest,
                                 onOpenTaskRequestHandled = { openTaskRequest = null },
+                                showTaskListRequest = showTaskListRequest,
+                                onShowTaskListRequestHandled = { showTaskListRequest = null },
                                 modifier = Modifier.padding(innerPadding)
                             )
                             MainScreen.Settings -> SettingsScreen(
@@ -566,6 +614,13 @@ class MainActivity : ComponentActivity() {
                                 onSetCompletedTaskCleanupEnabled = taskViewModel::setCompletedTaskCleanupEnabled,
                                 completedTaskCleanupRetentionDays = completedTaskCleanupRetentionDays,
                                 onSetCompletedTaskCleanupRetentionDays = taskViewModel::setCompletedTaskCleanupRetentionDays,
+                                noDueReviewEnabled = noDueReviewEnabled,
+                                onSetNoDueReviewEnabled = taskViewModel::setNoDueReviewEnabled,
+                                noDueReviewDayOfWeek = noDueReviewDayOfWeek,
+                                onSetNoDueReviewDayOfWeek = taskViewModel::setNoDueReviewDayOfWeek,
+                                noDueReviewHour = noDueReviewHour,
+                                noDueReviewMinute = noDueReviewMinute,
+                                onSetNoDueReviewTime = taskViewModel::setNoDueReviewTime,
                                 cloudBackupLastBackupAt = cloudBackupLastBackupAt,
                                 cloudBackupLastResult = cloudBackupLastResult,
                                 cloudBackupLastError = cloudBackupLastError,
@@ -607,12 +662,26 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         pendingOpenTaskId?.let { outState.putLong(STATE_PENDING_OPEN_TASK_ID, it) }
+        outState.putBoolean(STATE_PENDING_NO_DUE_REVIEW, pendingNoDueReview)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         consumeOpenTaskIntent(intent)
+        consumeNoDueReviewIntent(intent)
+    }
+
+    /**
+     * [ACTION_NO_DUE_REVIEW]のIntentであれば[pendingNoDueReview]を立て、以降の再処理で同じ要求が
+     * 繰り返されないようIntentのactionを外す。履歴(最近使ったアプリ)からの起動では処理しない
+     * ([consumeOpenTaskIntent]と同じ考え方)。
+     */
+    private fun consumeNoDueReviewIntent(intent: Intent?) {
+        if (intent == null || intent.action != ACTION_NO_DUE_REVIEW) return
+        intent.action = null
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        pendingNoDueReview = true
     }
 
     /**
@@ -633,6 +702,22 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val EXTRA_OPEN_TASK_ID = "open_task_id"
         private const val STATE_PENDING_OPEN_TASK_ID = "pending_open_task_id"
+        private const val STATE_PENDING_NO_DUE_REVIEW = "pending_no_due_review"
+
+        /** 期限なしタスクの見直し通知のタップ用。[ACTION_OPEN_TASK]と同じく専用のactionで区別する。 */
+        const val ACTION_NO_DUE_REVIEW = "com.toshi0907.oboetotte.action.NO_DUE_REVIEW"
+
+        /**
+         * 「期限なし」フィルタのみを適用したタスク一覧を表示した状態で[MainActivity]を起動するIntent
+         * ([com.toshi0907.oboetotte.review.NoDueReviewReceiver]の通知タップ用)。
+         */
+        fun noDueReviewIntent(context: Context): Intent =
+            Intent(context, MainActivity::class.java).apply {
+                action = ACTION_NO_DUE_REVIEW
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+            }
 
         /**
          * 他の`MainActivity`宛の`PendingIntent`(位置情報追跡・アップデート通知等。actionなし)と
@@ -683,6 +768,17 @@ internal fun formatDueAt(millis: Long): String {
         zoned.minute
     )
 }
+
+/** 設定画面の「期限なしタスクの見直し」の曜日チップの並び(日曜始まり)。 */
+private val NO_DUE_REVIEW_DAY_ORDER = listOf(
+    DayOfWeek.SUNDAY,
+    DayOfWeek.MONDAY,
+    DayOfWeek.TUESDAY,
+    DayOfWeek.WEDNESDAY,
+    DayOfWeek.THURSDAY,
+    DayOfWeek.FRIDAY,
+    DayOfWeek.SATURDAY
+)
 
 private val WEEKDAY_LABELS = listOf(1 to "月", 2 to "火", 3 to "水", 4 to "木", 5 to "金", 6 to "土", 7 to "日")
 
@@ -845,6 +941,8 @@ fun TaskScreen(
     onOpenSettings: () -> Unit = {},
     openTaskRequest: OpenTaskRequest? = null,
     onOpenTaskRequestHandled: () -> Unit = {},
+    showTaskListRequest: ShowTaskListRequest? = null,
+    onShowTaskListRequestHandled: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var input by remember { mutableStateOf("") }
@@ -1093,6 +1191,22 @@ fun TaskScreen(
         }
     }
 
+    // 期限なしタスクの見直し通知のタップ等、アプリ外からの要求で一覧表示に戻す。表示中のダイアログ・
+    // カレンダー表示・ドロワーを閉じ、(呼び出し元で絞り込み済みの)タスク一覧を見せる。
+    LaunchedEffect(showTaskListRequest) {
+        if (showTaskListRequest == null) return@LaunchedEffect
+        addedTask = null
+        deletingTask = null
+        confirmingCompleteTaskId = null
+        viewingTask = null
+        showCalendar = false
+        try {
+            drawerState.snapTo(DrawerValue.Closed)
+        } finally {
+            onShowTaskListRequestHandled()
+        }
+    }
+
     viewingTask?.let { task ->
         key(viewingTaskKey) {
             TaskDetailDialog(
@@ -1226,6 +1340,7 @@ internal val TaskDisplayFilter.label: String
     get() = when (this) {
         TaskDisplayFilter.HAS_URL -> "リンクを含む"
         TaskDisplayFilter.DUE_TODAY_OR_OVERDUE -> "今日期限・期限切れ"
+        TaskDisplayFilter.NO_DUE -> "期限なし"
     }
 
 /**
@@ -2001,6 +2116,13 @@ fun SettingsScreen(
     onSetCompletedTaskCleanupEnabled: (Boolean) -> Unit = {},
     completedTaskCleanupRetentionDays: Int = CompletedTaskCleanupSettings.DEFAULT_RETENTION_DAYS,
     onSetCompletedTaskCleanupRetentionDays: (Int) -> Unit = {},
+    noDueReviewEnabled: Boolean = false,
+    onSetNoDueReviewEnabled: (Boolean) -> Unit = {},
+    noDueReviewDayOfWeek: DayOfWeek = NoDueReviewSettings.DEFAULT_DAY_OF_WEEK,
+    onSetNoDueReviewDayOfWeek: (DayOfWeek) -> Unit = {},
+    noDueReviewHour: Int = NoDueReviewSettings.DEFAULT_HOUR,
+    noDueReviewMinute: Int = NoDueReviewSettings.DEFAULT_MINUTE,
+    onSetNoDueReviewTime: (Int, Int) -> Unit = { _, _ -> },
     updateCheckResult: AppUpdateChecker.Result? = null,
     updateLastCheckedAt: Long? = null,
     isDownloadingUpdate: Boolean = false,
@@ -2021,6 +2143,7 @@ fun SettingsScreen(
     var showLocationDebug by remember { mutableStateOf(false) }
     var showNotificationLogs by remember { mutableStateOf(false) }
     var showBackupTimePicker by remember { mutableStateOf(false) }
+    var showNoDueReviewTimePicker by remember { mutableStateOf(false) }
     var editingDueTimeSlot by remember { mutableStateOf<DueTimeSlot?>(null) }
 
     BackHandler(onBack = onBack)
@@ -2416,6 +2539,45 @@ fun SettingsScreen(
             }
 
             Text(
+                text = "期限なしタスクの見直し",
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.padding(top = 8.dp)
+            )
+            FilterChip(
+                selected = noDueReviewEnabled,
+                onClick = { onSetNoDueReviewEnabled(!noDueReviewEnabled) },
+                label = { Text("週1回の見直し通知") }
+            )
+            if (noDueReviewEnabled) {
+                // 日曜始まりで並べる(カレンダー表示と同じ並び)。7個のチップが狭い画面でもはみ出さないよう
+                // 横スクロール可能にする。
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.horizontalScroll(rememberScrollState())
+                ) {
+                    NO_DUE_REVIEW_DAY_ORDER.forEach { day ->
+                        FilterChip(
+                            selected = day == noDueReviewDayOfWeek,
+                            onClick = { if (day != noDueReviewDayOfWeek) onSetNoDueReviewDayOfWeek(day) },
+                            label = { Text(day.japaneseLabel) }
+                        )
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "通知時刻: %02d:%02d".format(noDueReviewHour, noDueReviewMinute),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    TextButton(onClick = { showNoDueReviewTimePicker = true }) {
+                        Text("変更")
+                    }
+                }
+            }
+
+            Text(
                 text = "操作ログ",
                 style = MaterialTheme.typography.titleSmall,
                 modifier = Modifier.padding(top = 8.dp)
@@ -2503,6 +2665,32 @@ fun SettingsScreen(
         NotificationLogDialog(
             logs = notificationLogs,
             onDismiss = { showNotificationLogs = false }
+        )
+    }
+
+    if (showNoDueReviewTimePicker) {
+        val timeState = rememberTimePickerState(
+            initialHour = noDueReviewHour,
+            initialMinute = noDueReviewMinute,
+            is24Hour = true
+        )
+        AlertDialog(
+            onDismissRequest = { showNoDueReviewTimePicker = false },
+            title = { Text("見直し通知の時刻") },
+            text = { TimePicker(state = timeState) },
+            confirmButton = {
+                TextButton(onClick = {
+                    onSetNoDueReviewTime(timeState.hour, timeState.minute)
+                    showNoDueReviewTimePicker = false
+                }) {
+                    Text("設定")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNoDueReviewTimePicker = false }) {
+                    Text("キャンセル")
+                }
+            }
         )
     }
 

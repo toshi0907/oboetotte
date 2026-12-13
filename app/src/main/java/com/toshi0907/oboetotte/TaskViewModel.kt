@@ -19,6 +19,9 @@ import com.toshi0907.oboetotte.backup.CloudBackupScheduler
 import com.toshi0907.oboetotte.backup.CloudBackupSettings
 import com.toshi0907.oboetotte.cleanup.CompletedTaskCleanup
 import com.toshi0907.oboetotte.cleanup.CompletedTaskCleanupSettings
+import com.toshi0907.oboetotte.review.NoDueReviewScheduler
+import com.toshi0907.oboetotte.review.NoDueReviewSettings
+import com.toshi0907.oboetotte.review.japaneseLabel
 import com.toshi0907.oboetotte.data.AppDatabase
 import com.toshi0907.oboetotte.data.LocationUpdateLog
 import com.toshi0907.oboetotte.data.NotificationLog
@@ -58,6 +61,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -379,6 +383,19 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
         MutableStateFlow(CompletedTaskCleanupSettings.getRetentionDays(application))
     val completedTaskCleanupRetentionDays: StateFlow<Int> = _completedTaskCleanupRetentionDays
 
+    private val _noDueReviewEnabled = MutableStateFlow(NoDueReviewSettings.isEnabled(application))
+    /** 期限なしタスクの週次見直し通知の有効/無効(既定は無効)。 */
+    val noDueReviewEnabled: StateFlow<Boolean> = _noDueReviewEnabled
+
+    private val _noDueReviewDayOfWeek = MutableStateFlow(NoDueReviewSettings.getDayOfWeek(application))
+    val noDueReviewDayOfWeek: StateFlow<DayOfWeek> = _noDueReviewDayOfWeek
+
+    private val _noDueReviewHour = MutableStateFlow(NoDueReviewSettings.getHour(application))
+    val noDueReviewHour: StateFlow<Int> = _noDueReviewHour
+
+    private val _noDueReviewMinute = MutableStateFlow(NoDueReviewSettings.getMinute(application))
+    val noDueReviewMinute: StateFlow<Int> = _noDueReviewMinute
+
     private val _dueTimePresets = MutableStateFlow(DueTimePresetSettings.getAll(application))
     /** 期限クイック選択「当日朝/昼/夕/夜」の時刻(0時からの分数)。 */
     val dueTimePresets: StateFlow<Map<DueTimeSlot, Int>> = _dueTimePresets
@@ -544,6 +561,17 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectList(listId: Long?) {
         _selectedListId.value = listId
+    }
+
+    /**
+     * 期限なしタスクの見直し通知([com.toshi0907.oboetotte.review.NoDueReviewReceiver])の
+     * タップ時に呼ぶ。リスト・タグの絞り込みを「すべて」に戻し、表示フィルタを「期限なし」のみにする
+     * (通知の件数と一覧の表示件数を一致させるため)。
+     */
+    fun showOnlyNoDueTasks() {
+        _selectedListId.value = null
+        _selectedTagId.value = null
+        _activeDisplayFilters.value = setOf(TaskDisplayFilter.NO_DUE)
     }
 
     fun selectTag(tagId: Long?) {
@@ -1216,6 +1244,37 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
+     * 期限なしタスクの週次見直し通知の有効/無効を切り替える。有効化時は保存済みの曜日・時刻
+     * (未設定なら日曜20:00)で次回のアラームを予約し、無効化時はキャンセルする。
+     */
+    fun setNoDueReviewEnabled(enabled: Boolean) {
+        NoDueReviewSettings.setEnabled(appContext, enabled)
+        _noDueReviewEnabled.value = enabled
+        logOperation("設定変更", "期限なしタスクの見直し通知: ${if (enabled) "有効" else "無効"}")
+        NoDueReviewScheduler.reschedule(appContext)
+    }
+
+    /** 見直し通知の曜日を変更する。有効化中なら次回のアラームを新しい設定で予約し直す。 */
+    fun setNoDueReviewDayOfWeek(dayOfWeek: DayOfWeek) {
+        NoDueReviewSettings.setDayOfWeek(appContext, dayOfWeek)
+        _noDueReviewDayOfWeek.value = NoDueReviewSettings.getDayOfWeek(appContext)
+        logOperation("設定変更", "期限なしタスクの見直し通知の曜日: ${dayOfWeek.japaneseLabel}曜日")
+        NoDueReviewScheduler.reschedule(appContext)
+    }
+
+    /** 見直し通知の時刻を変更する。有効化中なら次回のアラームを新しい設定で予約し直す。 */
+    fun setNoDueReviewTime(hour: Int, minute: Int) {
+        NoDueReviewSettings.setTime(appContext, hour, minute)
+        _noDueReviewHour.value = NoDueReviewSettings.getHour(appContext)
+        _noDueReviewMinute.value = NoDueReviewSettings.getMinute(appContext)
+        logOperation(
+            "設定変更",
+            "期限なしタスクの見直し通知の時刻: %02d:%02d".format(_noDueReviewHour.value, _noDueReviewMinute.value)
+        )
+        NoDueReviewScheduler.reschedule(appContext)
+    }
+
+    /**
      * クラウド自動バックアップの保存先フォルダを設定する。takePersistableUriPermissionは
      * SAFプロバイダが永続権限を提供しない場合等にSecurityExceptionを送出しうるため、ここで
      * 捕捉し戻り値のfalseで呼び出し元(UI)に伝える。例外を外へ伝播させたままだと、フォルダ選択
@@ -1369,7 +1428,10 @@ enum class TaskDisplayFilter {
     HAS_URL,
 
     /** 未完了かつ期限が今日、または期限切れの項目 */
-    DUE_TODAY_OR_OVERDUE
+    DUE_TODAY_OR_OVERDUE,
+
+    /** 未完了かつ期限([Task.dueAt])が設定されていない項目(「いつか」やるタスク) */
+    NO_DUE
 }
 
 /**
@@ -1380,6 +1442,7 @@ enum class TaskDisplayFilter {
 fun TaskDisplayFilter.matches(task: Task, nowMillis: Long): Boolean = when (this) {
     TaskDisplayFilter.HAS_URL -> !task.url.isNullOrBlank()
     TaskDisplayFilter.DUE_TODAY_OR_OVERDUE -> task.isOverdue(nowMillis) || task.isDueToday(nowMillis)
+    TaskDisplayFilter.NO_DUE -> !task.isDone && task.dueAt == null
 }
 
 /**
