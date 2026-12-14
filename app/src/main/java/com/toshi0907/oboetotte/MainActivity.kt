@@ -1858,6 +1858,8 @@ fun TaskDetailDialog(
     val dueTimePresets = remember { DueTimePresetSettings.getAll(context) }
     var editing by remember(task.id) { mutableStateOf(false) }
     var nestedViewTask by remember { mutableStateOf<Task?>(null) }
+    // 全画面ビューアで表示中の添付ファイルと、開いたときのPDFのページ番号(画像は0)
+    var viewerTarget by remember { mutableStateOf<Pair<TaskAttachment, Int>?>(null) }
     // 操作ログは初期状態では折りたたみ、見出しのタップで展開する。
     var showOperationLogs by remember(task.id) { mutableStateOf(false) }
     val subtasks = allTasks.filter { it.parentTaskId == current.id }
@@ -2021,7 +2023,10 @@ fun TaskDetailDialog(
                             onDelete = {},
                             showDelete = false
                         )
-                        AttachmentPreview(attachment)
+                        AttachmentPreview(
+                            attachment = attachment,
+                            onOpenViewer = { page -> viewerTarget = attachment to page }
+                        )
                     }
                 }
                 if (subtasks.isNotEmpty()) {
@@ -2073,6 +2078,14 @@ fun TaskDetailDialog(
             }
         }
     )
+
+    viewerTarget?.let { (attachment, page) ->
+        AttachmentViewerDialog(
+            attachment = attachment,
+            initialPage = page,
+            onDismiss = { viewerTarget = null }
+        )
+    }
 
     if (editing) {
         EditTaskDialog(
@@ -5389,13 +5402,15 @@ private fun AttachmentThumbnail(attachment: TaskAttachment) {
 
 /**
  * [attachment]が画像またはPDFであれば、確認画面にインラインでプレビュー表示する。
+ * プレビュー(PDFは各ページ)をタップすると[onOpenViewer]にページ番号(画像は0)を渡し、
+ * 拡大できる全画面ビューア([AttachmentViewerDialog])を開かせる。
  * それ以外の形式はプレビュー非対応のため何も表示しない([AttachmentRow]のタップで
  * 外部アプリを開く導線のみとなる)。プレビューの背景は常に白で固定する(ダークテーマ上で
  * 透過部分のあるPDF・画像をプレビューすると、透過部分に暗い背景色が透けて文字等が
  * 読めなくなることがあるため)。
  */
 @Composable
-private fun AttachmentPreview(attachment: TaskAttachment) {
+private fun AttachmentPreview(attachment: TaskAttachment, onOpenViewer: (page: Int) -> Unit) {
     val context = LocalContext.current
     when {
         attachment.mimeType?.startsWith("image/") == true -> {
@@ -5410,23 +5425,36 @@ private fun AttachmentPreview(attachment: TaskAttachment) {
                     contentDescription = attachment.fileName,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .clickable { onOpenViewer(0) }
                         .background(Color.White)
                 )
             }
         }
         attachment.mimeType == "application/pdf" -> {
-            val pages by produceState<List<Bitmap>?>(initialValue = null, attachment.storedFileName) {
-                value = withContext(Dispatchers.IO) {
+            // first: 読み込みが終わったか、second: 各ページ(大きすぎてプレビューしない場合はnull)
+            val loaded by produceState<Pair<Boolean, List<Bitmap>?>>(
+                initialValue = false to null,
+                attachment.storedFileName
+            ) {
+                value = true to withContext(Dispatchers.IO) {
                     renderPdfPages(AttachmentStorage.file(context, attachment.storedFileName))
                 }
             }
+            val (finished, pages) = loaded
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                pages?.forEach { page ->
+                if (finished && pages == null) {
+                    // ページ数・解像度が大きく一覧ではプレビューしないPDFも、ビューアなら1ページずつ表示できる。
+                    TextButton(onClick = { onOpenViewer(0) }) {
+                        Text("拡大表示で開く")
+                    }
+                }
+                pages?.forEachIndexed { index, page ->
                     Image(
                         bitmap = page.asImageBitmap(),
                         contentDescription = attachment.fileName,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clickable { onOpenViewer(index) }
                             .background(Color.White)
                     )
                 }
