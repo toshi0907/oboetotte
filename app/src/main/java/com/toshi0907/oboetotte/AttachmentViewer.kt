@@ -29,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -223,8 +224,8 @@ private fun ZoomableImage(bitmap: Bitmap, zoomState: ZoomState) {
             Size(bitmap.width.toFloat(), bitmap.height.toFloat()),
             container
         )
-        zoomState.container = container
-        zoomState.content = fitted
+        // 回転等で画面・表示サイズが変わったら、移動量を新しい範囲に収め直す(合成中に状態を書き換えないようSideEffectで)。
+        SideEffect { zoomState.updateBounds(container, fitted) }
         val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
         Box(
             modifier = Modifier
@@ -278,8 +279,15 @@ private class ZoomState {
         private set
     var offset by mutableStateOf(Offset.Zero)
         private set
-    var container: Size = Size.Zero
-    var content: Size = Size.Zero
+    private var container: Size = Size.Zero
+    private var content: Size = Size.Zero
+
+    fun updateBounds(container: Size, content: Size) {
+        if (container == this.container && content == this.content) return
+        this.container = container
+        this.content = content
+        offset = ZoomMath.clampOffset(offset, scale, content, container)
+    }
 
     val isZoomed: Boolean get() = scale > 1f
 
