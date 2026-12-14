@@ -10,11 +10,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculateCentroidSize
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -39,6 +41,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -59,6 +62,7 @@ import com.toshi0907.oboetotte.data.TaskAttachment
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.abs
 
 private const val TAG = "AttachmentViewer"
 
@@ -77,23 +81,17 @@ fun AttachmentViewerDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Box(
+        // ツールバーは画像の表示領域の上に別枠で置く(重ねると縦長のページの上端が隠れ、移動しても見えないため)。
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black)
+                .safeDrawingPadding()
         ) {
             var pageLabel by remember { mutableStateOf<String?>(null) }
-            val isPdf = attachment.mimeType == "application/pdf"
-            if (isPdf) {
-                PdfViewer(attachment, initialPage, onPageLabelChange = { pageLabel = it })
-            } else {
-                ImageViewer(attachment)
-            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .safeDrawingPadding()
-                    .background(Color.Black.copy(alpha = 0.5f))
                     .padding(start = 16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -115,6 +113,18 @@ fun AttachmentViewerDialog(
                 }
                 IconButton(onClick = onDismiss) {
                     Text(text = "✕", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .clipToBounds()
+            ) {
+                if (attachment.mimeType == "application/pdf") {
+                    PdfViewer(attachment, initialPage, onPageLabelChange = { pageLabel = it })
+                } else {
+                    ImageViewer(attachment)
                 }
             }
         }
@@ -234,8 +244,14 @@ private fun ZoomableImage(bitmap: Bitmap, zoomState: ZoomState) {
                     detectTapGestures(onDoubleTap = { tap -> zoomState.toggleAt(tap) })
                 }
                 .pointerInput(zoomState) {
+                    val touchSlop = viewConfiguration.touchSlop
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false)
+                        // 指の動きがタッチスロップを超えるまでは拡大・移動として扱わず消費もしない
+                        // (わずかに指が動いただけでダブルタップが取り消されないように)。
+                        var pastTouchSlop = false
+                        var accumulatedZoom = 1f
+                        var accumulatedPan = Offset.Zero
                         do {
                             val event = awaitPointerEvent()
                             val pressedCount = event.changes.count { it.pressed }
@@ -244,7 +260,17 @@ private fun ZoomableImage(bitmap: Bitmap, zoomState: ZoomState) {
                                 val zoom = event.calculateZoom()
                                 val pan = event.calculatePan()
                                 val centroid = event.calculateCentroid(useCurrent = false)
-                                if ((zoom != 1f || pan != Offset.Zero) && centroid != Offset.Unspecified) {
+                                if (!pastTouchSlop) {
+                                    accumulatedZoom *= zoom
+                                    accumulatedPan += pan
+                                    val centroidSize = event.calculateCentroidSize(useCurrent = false)
+                                    val zoomMotion = abs(1 - accumulatedZoom) * centroidSize
+                                    pastTouchSlop = zoomMotion > touchSlop ||
+                                        accumulatedPan.getDistance() > touchSlop
+                                }
+                                if (pastTouchSlop && (zoom != 1f || pan != Offset.Zero) &&
+                                    centroid != Offset.Unspecified
+                                ) {
                                     zoomState.applyGesture(zoom, pan, centroid)
                                     event.changes.forEach { if (it.positionChanged()) it.consume() }
                                 }
