@@ -79,4 +79,10 @@ class ZoomMathTest {
     fun pdfRenderSize_rejectsInvalidPage() {
         assertNull(ZoomMath.pdfRenderSize(0, 100, 1000, 8_000_000L))
     }
+
+    @Test
+    fun pdfRenderSize_rejectsSizeThatCannotFitCap() {
+        // 幅1画素に切り上げると高さだけで上限を超える極端に細長いページ
+        assertNull(ZoomMath.pdfRenderSize(1, 20_000_000, 2160, 8_000_000L))
+    }
 }

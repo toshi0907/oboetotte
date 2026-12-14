@@ -206,7 +206,11 @@ private fun PdfViewer(
 private fun ViewerContent(result: Result<Bitmap>?, zoomState: ZoomState, errorText: String) {
     when {
         result == null -> CenterBox { CircularProgressIndicator(color = Color.White) }
-        result.isFailure -> CenterBox { ViewerMessage(errorText) }
+        result.isFailure -> {
+            // 拡大中に描画し直して失敗した場合、拡大状態のままだとページ送りが止まったままになるため戻す。
+            LaunchedEffect(zoomState) { zoomState.reset() }
+            CenterBox { ViewerMessage(errorText) }
+        }
         else -> ZoomableImage(result.getOrThrow(), zoomState)
     }
 }
@@ -272,6 +276,10 @@ private fun ZoomableImage(bitmap: Bitmap, zoomState: ZoomState) {
                                     centroid != Offset.Unspecified
                                 ) {
                                     zoomState.applyGesture(zoom, pan, centroid)
+                                }
+                                // 2本指のときはタッチスロップ前でも動きを消費し、ピンチの途中でPDFのページ送りが
+                                // 動き出さないようにする(ダブルタップは1本指の操作なので影響しない)。
+                                if (pastTouchSlop || pressedCount >= 2) {
                                     event.changes.forEach { if (it.positionChanged()) it.consume() }
                                 }
                             }
@@ -379,7 +387,7 @@ internal object ZoomMath {
 
     /**
      * PDFのページ([pageWidth]×[pageHeight]ポイント)を描画するビットマップの大きさ。幅を[targetWidthPx]に合わせ、
-     * 画素数が[maxPixels]を超える場合は縦横比を保って縮める。
+     * 画素数が[maxPixels]を超える場合は縦横比を保って縮める(縮めても収まらない場合はnull)。
      */
     fun pdfRenderSize(pageWidth: Int, pageHeight: Int, targetWidthPx: Int, maxPixels: Long): Pair<Int, Int>? {
         if (pageWidth <= 0 || pageHeight <= 0 || targetWidthPx <= 0) return null
@@ -391,7 +399,10 @@ internal object ZoomMath {
             width *= shrink
             height *= shrink
         }
-        return Pair(width.toInt().coerceAtLeast(1), height.toInt().coerceAtLeast(1))
+        val w = width.toInt().coerceAtLeast(1)
+        val h = height.toInt().coerceAtLeast(1)
+        // 極端に細長いページで1画素の下限に切り上げた結果、上限を超える場合は描画しない
+        return if (w.toLong() * h > maxPixels) null else Pair(w, h)
     }
 }
 
