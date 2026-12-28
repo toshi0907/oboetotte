@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -41,6 +42,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -85,6 +87,7 @@ private val SUPPORTED_REPEAT_RULES = setOf(
  * (今日〜[today]の1年後まで)を日付ごとにまとめる。将来の予定は、実際に完了時に次回分を生成する
  * 処理と同じ[RepeatRule.nextDueAt]で現在の期限から順に計算するため、表示される日付は実際に
  * 生成される日付と一致する。[tasks]は呼び出し側で絞り込み済み(未完了・期限あり等)であること。
+ * [includeProjected]がfalseの場合は将来の予定を含めず、現在の未完了分だけを返す。
  */
 fun buildCalendarEntries(
     tasks: List<Task>,
@@ -92,7 +95,8 @@ fun buildCalendarEntries(
     rangeEndInclusive: LocalDate,
     today: LocalDate,
     zone: ZoneId,
-    holidays: Set<LocalDate> = emptySet()
+    holidays: Set<LocalDate> = emptySet(),
+    includeProjected: Boolean = true
 ): Map<LocalDate, List<CalendarEntry>> {
     val startMillis = rangeStart.atStartOfDay(zone).toInstant().toEpochMilli()
     val endMillis = rangeEndInclusive.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
@@ -104,6 +108,7 @@ fun buildCalendarEntries(
     for (task in tasks) {
         val dueAt = task.dueAt ?: continue
         if (dueAt in startMillis until endMillis) entries += CalendarEntry(task, dueAt, isProjected = false)
+        if (!includeProjected) continue
 
         val rule = task.repeatRule ?: continue
         if (rule !in SUPPORTED_REPEAT_RULES) continue
@@ -177,6 +182,8 @@ fun TaskCalendar(
     val zone = ZoneId.systemDefault()
     val today = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
     var displayedMonth by rememberSaveable { mutableStateOf(YearMonth.from(today)) }
+    val context = LocalContext.current
+    var hideProjected by remember { mutableStateOf(CalendarSettings.isProjectedHidden(context)) }
     var selectedDate by remember { mutableStateOf<LocalDate?>(null) }
 
     val firstOfMonth = displayedMonth.atDay(1)
@@ -192,8 +199,10 @@ fun TaskCalendar(
                 it.matchesListFilter(selectedListId) && it.matchesTagFilter(selectedTagId)
         }
     }
-    val entriesByDate = remember(candidates, gridStart, gridEnd, today, holidays) {
-        buildCalendarEntries(candidates, gridStart, gridEnd, today, zone, holidays)
+    val entriesByDate = remember(candidates, gridStart, gridEnd, today, holidays, hideProjected) {
+        buildCalendarEntries(
+            candidates, gridStart, gridEnd, today, zone, holidays, includeProjected = !hideProjected
+        )
     }
 
     val density = LocalDensity.current
@@ -241,6 +250,16 @@ fun TaskCalendar(
             ) { Text("今月") }
         }
 
+        FilterChip(
+            selected = hideProjected,
+            onClick = {
+                hideProjected = !hideProjected
+                CalendarSettings.setProjectedHidden(context, hideProjected)
+            },
+            label = { Text("定期タスクの予定(↻)を非表示") },
+            modifier = Modifier.align(Alignment.End)
+        )
+
         Row(modifier = Modifier.fillMaxWidth()) {
             DAY_OF_WEEK_LABELS.forEachIndexed { index, label ->
                 Text(
@@ -286,8 +305,10 @@ fun TaskCalendar(
     selectedDate?.let { date ->
         // 前後の月にはみ出した日付もタップできるため、表示中の範囲外の日付でも正しく一覧を出せるよう
         // その日だけを対象に計算し直す。
-        val dayEntries = remember(candidates, date, today, holidays) {
-            buildCalendarEntries(candidates, date, date, today, zone, holidays)[date].orEmpty()
+        val dayEntries = remember(candidates, date, today, holidays, hideProjected) {
+            buildCalendarEntries(
+                candidates, date, date, today, zone, holidays, includeProjected = !hideProjected
+            )[date].orEmpty()
         }
         ModalBottomSheet(onDismissRequest = { selectedDate = null }) {
             CalendarDaySheetContent(
