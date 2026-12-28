@@ -58,22 +58,28 @@ object PersistentReminder {
         val notificationManager =
             context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         // 先に表示中の一覧を取得してからDBを読む(逆順だと、間に新しく表示された通知を誤って消しうるため)。
-        val activeIds = notificationManager.activeNotifications
+        val activeIds = activePersistentIds(notificationManager)
+        val targets = AppDatabase.getInstance(context).taskDao().getPendingWithDueDate().filter { shouldShow(it) }
+        val targetIds = targets.map { it.id.toInt() }.toSet()
+        (activeIds - targetIds).forEach { id ->
+            NotificationManagerCompat.from(context).cancel(ReminderScheduler.NOTIFICATION_TAG_DUE, id)
+        }
+        targets.forEach { task ->
+            // 直前に期限が到来して音ありで表示された通知を無音の再表示で上書きしないよう、1件ごとに確認し直す。
+            if (repostActive || task.id.toInt() !in activePersistentIds(notificationManager)) {
+                restore(context, task.id)
+            }
+        }
+    }
+
+    private fun activePersistentIds(notificationManager: NotificationManager): Set<Int> =
+        notificationManager.activeNotifications
             .filter {
                 it.tag == ReminderScheduler.NOTIFICATION_TAG_DUE &&
                     (it.notification.flags and Notification.FLAG_ONGOING_EVENT) != 0
             }
             .map { it.id }
             .toSet()
-        val targets = AppDatabase.getInstance(context).taskDao().getPendingWithDueDate().filter { shouldShow(it) }
-        val targetIds = targets.map { it.id.toInt() }.toSet()
-        (activeIds - targetIds).forEach { id ->
-            NotificationManagerCompat.from(context).cancel(ReminderScheduler.NOTIFICATION_TAG_DUE, id)
-        }
-        targets
-            .filter { repostActive || it.id.toInt() !in activeIds }
-            .forEach { restore(context, it.id) }
-    }
 
     private fun cancel(context: Context, taskId: Long) {
         NotificationManagerCompat.from(context).cancel(ReminderScheduler.NOTIFICATION_TAG_DUE, taskId.toInt())
