@@ -6,6 +6,8 @@ import android.content.Context
 import androidx.core.app.NotificationManagerCompat
 import com.toshi0907.oboetotte.data.AppDatabase
 import com.toshi0907.oboetotte.data.Task
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * 常駐通知([Task.persistentNotification])の表示状態の同期を担う。「常駐設定・未完了・期限到来済み」の
@@ -14,6 +16,12 @@ import com.toshi0907.oboetotte.data.Task
  * 詳細はdocs/architecture/persistent-notification.md。
  */
 object PersistentReminder {
+    /**
+     * タスクの読み込みから通知の表示・消去までを直列化する([ReminderReceiver]の音ありの表示とも共有)。
+     * 並行した編集・復元のうち、古い内容での表示や消去が新しい内容の通知を上書きしないようにするため。
+     */
+    private val mutex = Mutex()
+
     /** 通知のみタスクは表示と同時に完了するため、常駐の対象外とする。 */
     fun isEnabled(task: Task): Boolean = task.persistentNotification && !task.notifyOnlyMode
 
@@ -22,17 +30,33 @@ object PersistentReminder {
         isEnabled(task) && !task.isDone && task.dueAt != null && task.dueAt <= now
 
     /** 表示されているべきであれば、DBの最新の内容で無音で(再)表示する。そうでなければ何もしない。 */
-    suspend fun restore(context: Context, taskId: Long) {
+    suspend fun restore(context: Context, taskId: Long) = mutex.withLock { restoreLocked(context, taskId) }
+
+    private suspend fun restoreLocked(context: Context, taskId: Long) {
         val task = AppDatabase.getInstance(context).taskDao().getById(taskId) ?: return
         if (!shouldShow(task)) return
         if (ReminderNotifier.showTaskNotification(context, task, silent = true)) cancelIfStale(context, task)
     }
 
     /**
-     * 通知の表示とタスクの完了・削除・編集が並行した場合、完了側の消去の後に表示してしまうと常駐通知が
-     * 残り続ける。表示した直後にDBを読み直し、もう表示すべきでなければ消す。
+     * アラームの発火時に、未完了の[taskId]の期限日時通知(通常の通知も含む)を音ありで表示する。
+     * 表示できた場合はそのタスクを、タスクが無い・完了済み・表示できなかった場合はnullを返す。
      */
-    suspend fun cancelIfStale(context: Context, shown: Task) {
+    suspend fun showFromAlarm(context: Context, taskId: Long): Task? = mutex.withLock {
+        val task = AppDatabase.getInstance(context).taskDao().getById(taskId)
+        if (task == null || task.isDone || !ReminderNotifier.showTaskNotification(context, task)) {
+            null
+        } else {
+            cancelIfStale(context, task)
+            task
+        }
+    }
+
+    /**
+     * 通知の表示とタスクの完了・削除・編集が並行した場合、完了側の消去の後に表示してしまうと常駐通知が
+     * 残り続ける(完了側は[mutex]を取らない)。表示した直後にDBを読み直し、もう表示すべきでなければ消す。
+     */
+    private suspend fun cancelIfStale(context: Context, shown: Task) {
         if (!isEnabled(shown)) return
         val latest = AppDatabase.getInstance(context).taskDao().getById(shown.id)
         if (latest == null || !shouldShow(latest)) cancel(context, shown.id)
@@ -42,11 +66,13 @@ object PersistentReminder {
      * タスクの編集後の同期。表示すべき状態なら新しい内容で表示し直し、常駐設定だったタスクが
      * 表示すべきでなくなった場合(期限を未来へ変更・期限なし・「通常」へ変更)は消す。
      */
-    suspend fun syncAfterEdit(context: Context, before: Task, after: Task) {
-        if (shouldShow(after)) {
-            restore(context, after.id)
+    suspend fun syncAfterEdit(context: Context, before: Task, after: Task) = mutex.withLock {
+        // 続けて編集されていた場合に古い内容で消さないよう、DBの最新の状態で判定する。
+        val latest = AppDatabase.getInstance(context).taskDao().getById(after.id) ?: after
+        if (shouldShow(latest)) {
+            restoreLocked(context, latest.id)
         } else if (isEnabled(before) || isEnabled(after)) {
-            cancel(context, after.id)
+            cancel(context, latest.id)
         }
     }
 
@@ -54,7 +80,7 @@ object PersistentReminder {
      * 全タスクの常駐通知を同期する。端末の再起動・アプリの更新後や、強制停止・通知の権限変更等で消えていた
      * 通知の復元用。表示中のものは[repostActive]がtrue(バックアップのインポート直後)の場合のみ表示し直す。
      */
-    suspend fun syncAll(context: Context, repostActive: Boolean = false) {
+    suspend fun syncAll(context: Context, repostActive: Boolean = false) = mutex.withLock {
         val notificationManager =
             context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         // 先に表示中の一覧を取得してからDBを読む(逆順だと、間に新しく表示された通知を誤って消しうるため)。
@@ -67,7 +93,7 @@ object PersistentReminder {
         targets.forEach { task ->
             // 直前に期限が到来して音ありで表示された通知を無音の再表示で上書きしないよう、1件ごとに確認し直す。
             if (repostActive || task.id.toInt() !in activePersistentIds(notificationManager)) {
-                restore(context, task.id)
+                restoreLocked(context, task.id)
             }
         }
     }
