@@ -249,14 +249,7 @@ class MainActivity : ComponentActivity() {
                 try {
                     BackupManager.import(this@MainActivity, uri)
                     // 常駐通知を取り込んだタスクに合わせる(置き換えられたタスクの分は消す)。
-                    // 通知の同期に失敗しても、取り込み自体は完了しているため失敗扱いにしない。
-                    try {
-                        PersistentReminder.syncAll(applicationContext, repostActive = true)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        Log.w("MainActivity", "インポート後の常駐通知の同期に失敗しました", e)
-                    }
+                    PersistentReminder.syncAll(applicationContext, repostActive = true)
                     OperationLogger.log(this@MainActivity, OperationLogSource.APP, "インポート", "成功")
                     Toast.makeText(this@MainActivity, "インポートしました", Toast.LENGTH_SHORT).show()
                 } catch (e: AnonymizedBackupImportException) {
