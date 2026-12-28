@@ -44,6 +44,9 @@ data class Task(
     // (通知されること自体が重要で、完了操作の確認は不要なタスク向け)。この場合、通知には「完了」/「スヌーズ」
     // ボタンを出さず、オートスヌーズ(autoSnoozeMinutes)も併用しない(TaskViewModel.updateTaskがnullへ正規化する)。
     val notifyOnlyMode: Boolean = false,
+    // trueの場合、期限日時通知を「常駐」にし、タスクが完了するまで表示し続ける(falseは通常の通知)。
+    // 通知のみタスク(notifyOnlyMode)とは併用しない。詳細はdocs/architecture/persistent-notification.md。
+    val persistentNotification: Boolean = false,
     // 通知時に使うバイブレーションパターン(VibrationPattern.id)。nullならパターンを使わず、
     // 通知チャンネル標準のバイブレーションのまま(詳細はdocs/architecture/vibration-patterns.md)。
     val vibrationPatternId: Long? = null,

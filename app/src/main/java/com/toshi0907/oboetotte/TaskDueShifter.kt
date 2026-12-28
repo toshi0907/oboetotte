@@ -5,6 +5,7 @@ import androidx.core.app.NotificationManagerCompat
 import com.toshi0907.oboetotte.data.AppDatabase
 import com.toshi0907.oboetotte.data.Task
 import com.toshi0907.oboetotte.data.attachmentGroupId
+import com.toshi0907.oboetotte.notification.PersistentReminder
 import com.toshi0907.oboetotte.notification.ReminderScheduler
 import com.toshi0907.oboetotte.oplog.OperationLogger
 import com.toshi0907.oboetotte.oplog.describeTaskChanges
@@ -69,6 +70,8 @@ object TaskDueShifter {
         // 表示済みの期限日時通知は期限変更後は古い内容になるため消去する(位置情報の通知は残す)。
         NotificationManagerCompat.from(appContext)
             .cancel(ReminderScheduler.NOTIFICATION_TAG_DUE, current.id.toInt())
+        // リスケ後の期限もまだ過去であれば、常駐通知は新しい期限の内容で表示し続ける。
+        PersistentReminder.restore(appContext, current.id)
         val changes = describeTaskChanges(
             before = current,
             after = updated,

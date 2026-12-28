@@ -74,6 +74,7 @@ GitHub Issueに対応する形で実装を行った場合は、対応内容のPR
 - 期限なしタスクの絞り込み・週次見直し通知: `docs/architecture/no-due-review.md`
 - 期限ピッカー・DBマイグレーション: `docs/architecture/due-picker-db-migration.md`
 - リマインダー通知: `docs/architecture/reminder-notifications.md`
+- 常駐通知(完了まで表示): `docs/architecture/persistent-notification.md`
 - 位置情報リマインダー: `docs/architecture/location-reminders.md`
 - 位置情報リマインダーの連続追跡: `docs/architecture/location-tracking-mode.md`
 - 位置情報の更新履歴(デバッグ): `docs/architecture/location-update-log.md`

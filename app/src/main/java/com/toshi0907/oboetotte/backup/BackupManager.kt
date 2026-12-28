@@ -138,6 +138,7 @@ object BackupManager {
                             put("seriesId", task.seriesId ?: JSONObject.NULL)
                             put("autoSnoozeMinutes", task.autoSnoozeMinutes ?: JSONObject.NULL)
                             put("notifyOnlyMode", task.notifyOnlyMode)
+                            put("persistentNotification", task.persistentNotification)
                             put("vibrationPatternId", task.vibrationPatternId ?: JSONObject.NULL)
                             put("completedAt", task.completedAt ?: JSONObject.NULL)
                             put("tagIds", task.tagIds ?: JSONObject.NULL)
@@ -429,6 +430,8 @@ object BackupManager {
                 autoSnoozeMinutes = (if (obj.isNull("autoSnoozeMinutes")) null else obj.getLong("autoSnoozeMinutes"))
                     ?.takeIf { minutes -> ReminderScheduler.SNOOZE_OPTIONS.any { it.minutes == minutes } },
                 notifyOnlyMode = obj.optBoolean("notifyOnlyMode", false),
+                persistentNotification = obj.optBoolean("persistentNotification", false) &&
+                    !obj.optBoolean("notifyOnlyMode", false),
                 // 参照先のパターンがバックアップに含まれていなければ、パターン未使用として取り込む。
                 vibrationPatternId = (if (obj.isNull("vibrationPatternId")) null else obj.getLong("vibrationPatternId"))
                     ?.takeIf { it in vibrationPatternIds },

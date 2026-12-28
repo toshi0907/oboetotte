@@ -44,6 +44,9 @@ class CompleteReceiver : BroadcastReceiver() {
                 // タスクが存在すれば完了扱いとする。
                 if (task != null && isCompletableFromNotification(task, hasNotifiedDueAt, notifiedDueAt)) {
                     TaskCompletion.complete(context, task, OperationLogSource.NOTIFICATION)
+                } else {
+                    // 完了させなかった場合、上で消した通知が常駐通知であれば表示し直す。
+                    PersistentReminder.restore(context, taskId)
                 }
             } finally {
                 pendingResult.finish()

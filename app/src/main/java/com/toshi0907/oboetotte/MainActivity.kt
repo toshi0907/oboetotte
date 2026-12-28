@@ -157,6 +157,7 @@ import com.toshi0907.oboetotte.data.OperationLog
 import com.toshi0907.oboetotte.data.attachmentGroupId
 import com.toshi0907.oboetotte.notification.LocationReminderManager
 import com.toshi0907.oboetotte.notification.LocationTrackingSettings
+import com.toshi0907.oboetotte.notification.PersistentReminder
 import com.toshi0907.oboetotte.notification.ReminderScheduler
 import com.toshi0907.oboetotte.notification.VibrationPatternPlayer
 import com.toshi0907.oboetotte.oplog.OperationLogSource
@@ -247,6 +248,8 @@ class MainActivity : ComponentActivity() {
             lifecycleScope.launch {
                 try {
                     BackupManager.import(this@MainActivity, uri)
+                    // 常駐通知を取り込んだタスクに合わせる(置き換えられたタスクの分は消す)。
+                    PersistentReminder.syncAll(applicationContext, repostActive = true)
                     OperationLogger.log(this@MainActivity, OperationLogSource.APP, "インポート", "成功")
                     Toast.makeText(this@MainActivity, "インポートしました", Toast.LENGTH_SHORT).show()
                 } catch (e: AnonymizedBackupImportException) {
@@ -726,6 +729,12 @@ class MainActivity : ComponentActivity() {
         super.onSaveInstanceState(outState)
         pendingOpenTaskId?.let { outState.putLong(STATE_PENDING_OPEN_TASK_ID, it) }
         outState.putBoolean(STATE_PENDING_NO_DUE_REVIEW, pendingNoDueReview)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // 強制停止・通知の権限変更等で消えていた常駐通知を表示し直す(表示中のものには触れない)。
+        lifecycleScope.launch(Dispatchers.IO) { PersistentReminder.syncAll(applicationContext) }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -1965,6 +1974,9 @@ fun TaskDetailDialog(
                 repeatRuleLabel(current)?.let { Text(text = "繰り返し: $it") }
                 if (current.notifyOnlyMode) {
                     Text(text = "通知のみタスク(通知表示で自動完了・スヌーズ不可)")
+                }
+                if (PersistentReminder.isEnabled(current)) {
+                    Text(text = "通知方法: 常駐(完了するまで表示)")
                 }
                 autoSnoozeLabel(current)?.let { Text(text = it) }
                 current.vibrationPatternId?.let { patternId ->
@@ -4157,6 +4169,7 @@ fun EditTaskDialog(
     var showPausePicker by remember { mutableStateOf(false) }
     var autoSnoozeMinutes by remember(task.id) { mutableStateOf(task.autoSnoozeMinutes) }
     var notifyOnlyMode by remember(task.id) { mutableStateOf(task.notifyOnlyMode) }
+    var persistentNotification by remember(task.id) { mutableStateOf(task.persistentNotification) }
     var vibrationPatternId by remember(task.id) { mutableStateOf(task.vibrationPatternId) }
     var vibrationEnabled by remember(task.id) { mutableStateOf(task.vibrationPatternId != null) }
     // 選択中のIDが登録済みパターンに無い(削除済み等)場合は未選択として扱う。
@@ -4497,6 +4510,27 @@ fun EditTaskDialog(
                 )
 
                 if (!notifyOnlyMode) {
+                    EditTaskSectionTitle("通知方法")
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        FilterChip(
+                            selected = !persistentNotification,
+                            onClick = { persistentNotification = false },
+                            label = { Text("通常") }
+                        )
+                        FilterChip(
+                            selected = persistentNotification,
+                            onClick = { persistentNotification = true },
+                            label = { Text("常駐") }
+                        )
+                    }
+                    if (persistentNotification) {
+                        Text(
+                            text = "期限が来てからタスクを完了するまで通知を表示し続けます(位置情報の通知は対象外)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
                     EditTaskSectionTitle("オートスヌーズ")
                     LazyRow(
                         modifier = Modifier.fillMaxWidth(),
@@ -5004,6 +5038,7 @@ fun EditTaskDialog(
                             ),
                             autoSnoozeMinutes = if (notifyOnlyMode) null else autoSnoozeMinutes,
                             notifyOnlyMode = notifyOnlyMode,
+                            persistentNotification = persistentNotification && !notifyOnlyMode,
                             vibrationPatternId = if (vibrationEnabled) vibrationPatternId else null,
                             attachmentKeepCount = if (repeatRule != null && keepLatestAttachments) {
                                 AttachmentRetention.parseKeepCount(attachmentKeepCountInput)

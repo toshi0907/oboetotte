@@ -39,6 +39,7 @@ import com.toshi0907.oboetotte.data.attachmentGroupId
 import com.toshi0907.oboetotte.holiday.HolidayCalendar
 import com.toshi0907.oboetotte.notification.LocationReminderManager
 import com.toshi0907.oboetotte.notification.LocationTrackingSettings
+import com.toshi0907.oboetotte.notification.PersistentReminder
 import com.toshi0907.oboetotte.notification.ReminderScheduler
 import com.toshi0907.oboetotte.notification.VibrationPatternPlayer
 import com.toshi0907.oboetotte.oplog.OperationLogSource
@@ -313,6 +314,7 @@ data class TaskEdits(
     val checklist: String?,
     val autoSnoozeMinutes: Long?,
     val notifyOnlyMode: Boolean,
+    val persistentNotification: Boolean,
     val vibrationPatternId: Long?,
     // 添付ファイルの保持件数(nullはすべて保持)。繰り返しタスクでのみ有効(Issue #160)。
     val attachmentKeepCount: Int? = null
@@ -647,6 +649,7 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                 val updatedRows = taskDao.setDone(task.id, false, null)
                 val updated = task.copy(isDone = false, completedAt = null)
                 ReminderScheduler.schedule(appContext, updated)
+                PersistentReminder.restore(appContext, updated.id)
                 LocationReminderManager.register(appContext, updated)
                 // 既に未完了に戻っていた・削除済み等で実際には状態が変わらなかった場合は記録しない。
                 if (updatedRows > 0) logOperation("タスクを未完了に戻す", task.logLabel(), task.attachmentGroupId())
@@ -728,6 +731,8 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                     // 隠していても、ここで正規化することでデータの整合性を保証する)。
                     autoSnoozeMinutes = if (edits.notifyOnlyMode) null else edits.autoSnoozeMinutes,
                     notifyOnlyMode = edits.notifyOnlyMode,
+                    // 通知のみタスクは通知と同時に完了するため、常駐通知とは併用しない。
+                    persistentNotification = edits.persistentNotification && !edits.notifyOnlyMode,
                     vibrationPatternId = edits.vibrationPatternId,
                     // 添付ファイルの保持件数は繰り返しタスクでのみ保持し、繰り返しなしへ切り替えたら「すべて保持」に戻す。
                     attachmentKeepCount = AttachmentRetention.normalizeKeepCount(edits.attachmentKeepCount, edits.repeatRule)
@@ -768,6 +773,7 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                 ).show()
             }
             ReminderScheduler.schedule(appContext, updated)
+            PersistentReminder.syncAfterEdit(appContext, before = current, after = updated)
             LocationReminderManager.register(appContext, updated)
             val changes = describeTaskChanges(
                 before = current,

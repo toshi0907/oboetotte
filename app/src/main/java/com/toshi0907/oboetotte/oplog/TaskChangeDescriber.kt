@@ -78,6 +78,7 @@ fun describeTaskChanges(
     addText("チェックリスト", checklistText(before), checklistText(after))
     add("オートスヌーズ", autoSnoozeText(before), autoSnoozeText(after))
     add("通知のみ", onOffText(before.notifyOnlyMode), onOffText(after.notifyOnlyMode))
+    add("通知方法", notificationStyleText(before), notificationStyleText(after))
     addRef("バイブレーション", before.vibrationPatternId, after.vibrationPatternId, patternNames)
     return changes
 }
@@ -99,6 +100,8 @@ private fun autoSnoozeText(task: Task): String? {
 
 private fun checklistText(task: Task): String? =
     Checklist.parse(task.checklist).takeIf { it.isNotEmpty() }?.joinToString("、") { it.text }
+
+private fun notificationStyleText(task: Task): String = if (task.persistentNotification) "常駐" else "通常"
 
 private fun onOffText(value: Boolean): String = if (value) "オン" else "オフ"
 

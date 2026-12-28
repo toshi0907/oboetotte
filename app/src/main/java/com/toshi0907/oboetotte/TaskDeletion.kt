@@ -1,6 +1,7 @@
 package com.toshi0907.oboetotte
 
 import android.content.Context
+import androidx.core.app.NotificationManagerCompat
 import com.toshi0907.oboetotte.attachment.AttachmentStorage
 import com.toshi0907.oboetotte.data.AppDatabase
 import com.toshi0907.oboetotte.data.Task
@@ -26,6 +27,8 @@ object TaskDeletion {
         val groupId = task.attachmentGroupId()
         val deletedRows = taskDao.delete(task)
         ReminderScheduler.cancel(context, task.id)
+        // 常駐通知はユーザーが消せないため、削除したタスクの通知が残らないよう消去する。
+        NotificationManagerCompat.from(context).cancel(ReminderScheduler.NOTIFICATION_TAG_DUE, task.id.toInt())
         LocationReminderManager.unregister(context, task.id)
         // 添付ファイルは繰り返しシリーズ全体で共有しているため、同じシリーズの他のインスタンスが
         // まだ残っている場合は削除しない(まだ参照されているため)。

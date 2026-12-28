@@ -21,10 +21,12 @@ class BootReceiver : BroadcastReceiver() {
             // アプリ更新直後は、アプリを開くまで連続追跡サービスが動かず位置情報リマインダーが
             // 止まったままになるため、ここで再開する(旧バージョンで登録したジオフェンスの一括解除も
             // reconcileAll内で行われる)。期限日時のアラームは更新を越えて保持されるため触らない。
+            // 常駐通知は更新で消えていれば表示し直す。
             Intent.ACTION_MY_PACKAGE_REPLACED -> {
                 val pendingResult = goAsync()
                 CoroutineScope(Dispatchers.IO).launch {
                     try {
+                        PersistentReminder.syncAll(context)
                         LocationReminderManager.reconcileAll(context)
                     } finally {
                         pendingResult.finish()
@@ -47,6 +49,8 @@ class BootReceiver : BroadcastReceiver() {
                 }
                 val taskDao = AppDatabase.getInstance(context).taskDao()
                 taskDao.getPendingWithDueDate().forEach { task -> ReminderScheduler.schedule(context, task) }
+                // 再起動で消えた常駐通知を無音で表示し直す。
+                PersistentReminder.syncAll(context)
                 taskDao.getPendingWithLocation().forEach { task -> LocationReminderManager.register(context, task) }
             } finally {
                 pendingResult.finish()
