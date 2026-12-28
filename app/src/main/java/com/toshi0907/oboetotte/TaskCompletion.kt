@@ -8,6 +8,7 @@ import com.toshi0907.oboetotte.data.Task
 import com.toshi0907.oboetotte.data.attachmentGroupId
 import com.toshi0907.oboetotte.holiday.HolidayCalendar
 import com.toshi0907.oboetotte.notification.LocationReminderManager
+import com.toshi0907.oboetotte.notification.PersistentReminder
 import com.toshi0907.oboetotte.notification.ReminderScheduler
 import com.toshi0907.oboetotte.oplog.OperationLogger
 import com.toshi0907.oboetotte.oplog.logLabel
@@ -44,6 +45,8 @@ object TaskCompletion {
         val completedAt = System.currentTimeMillis()
         val updatedRows = taskDao.setDone(task.id, true, completedAt)
         if (updatedRows == 0) return
+        // 上の消去から完了状態への更新までの間に常駐通知が再表示された場合に備え、更新後にもう一度消す。
+        NotificationManagerCompat.from(context).cancel(ReminderScheduler.NOTIFICATION_TAG_DUE, task.id.toInt())
         // チェックリストは詳細画面から別のコルーチンで更新されるため、渡されたスナップショットではなく
         // DBの最新値を次回分へ引き継ぐ(他の項目は従来どおりスナップショットを使う)。
         val latest = taskDao.getById(task.id) ?: task
@@ -115,6 +118,8 @@ object TaskCompletion {
                 toInsert.copy(id = taskDao.insert(toInsert))
             }
             ReminderScheduler.schedule(context, inserted)
+            // 期限切れをまとめて消化している場合等、次回分の期限も既に過ぎていれば常駐通知を表示する。
+            PersistentReminder.restore(context, inserted.id)
             LocationReminderManager.register(context, inserted)
             nextDueAt = inserted.dueAt
         }

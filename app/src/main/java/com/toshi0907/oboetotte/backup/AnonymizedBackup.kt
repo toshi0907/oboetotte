@@ -108,6 +108,7 @@ object AnonymizedBackup {
                             put("seriesId", task.seriesId ?: JSONObject.NULL)
                             put("autoSnoozeMinutes", task.autoSnoozeMinutes ?: JSONObject.NULL)
                             put("notifyOnlyMode", task.notifyOnlyMode)
+                            put("persistentNotification", task.persistentNotification)
                             put("vibrationPatternId", task.vibrationPatternId ?: JSONObject.NULL)
                             put("completedAt", task.completedAt ?: JSONObject.NULL)
                             put(

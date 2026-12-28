@@ -141,10 +141,18 @@ class SnoozePickerActivity : ComponentActivity() {
             }
             // 選択が確定した時点でのみ現在の通知を消す。ダイアログを何も選ばず閉じた場合は
             // 通知に触れず、元のリマインダー通知がそのまま残る(誤タップ対策)。
-            NotificationManagerCompat.from(this@SnoozePickerActivity)
-                .cancel(ReminderScheduler.NOTIFICATION_TAG_DUE, taskId.toInt())
+            // 常駐通知は完了するまで表示し続けるため消さず、指定時刻に音を鳴らして通知し直すだけにする。
+            val keepNotification = task != null && PersistentReminder.shouldShow(task)
+            if (!keepNotification) {
+                NotificationManagerCompat.from(this@SnoozePickerActivity)
+                    .cancel(ReminderScheduler.NOTIFICATION_TAG_DUE, taskId.toInt())
+            }
             if (task != null && !task.isDone) {
-                ReminderScheduler.scheduleSnooze(applicationContext, taskId, minutes)
+                val scheduled = ReminderScheduler.scheduleSnooze(applicationContext, taskId, minutes)
+                if (keepNotification && scheduled) {
+                    // 通知が残ったままで受け付けられたか分かりにくいため、Toastで知らせる。
+                    Toast.makeText(applicationContext, "${label}にもう一度通知します", Toast.LENGTH_SHORT).show()
+                }
                 OperationLogger.logAsync(
                     applicationContext,
                     OperationLogSource.NOTIFICATION,

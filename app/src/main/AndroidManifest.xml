@@ -90,6 +90,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".notification.PersistentReminderDismissReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".review.NoDueReviewReceiver"
             android:exported="false" />
 

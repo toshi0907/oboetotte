@@ -86,6 +86,8 @@ class CompleteConfirmActivity : ComponentActivity() {
                 // 既に完了・削除済み、または期限が変わっていて完了させない場合は、CompleteReceiverと
                 // 同様にタップされた側の通知だけを消して終了する。
                 NotificationManagerCompat.from(this@CompleteConfirmActivity).cancel(tappedTag, taskId.toInt())
+                // 期限が変わっていて完了させない場合、常駐通知であれば最新の内容で表示し直す。
+                PersistentReminder.restore(applicationContext, taskId)
                 finish()
             } else if (!isDueAfterToday(task.dueAt)) {
                 completeAndFinish(task)
@@ -110,6 +112,7 @@ class CompleteConfirmActivity : ComponentActivity() {
                     TaskCompletion.complete(applicationContext, latest, OperationLogSource.NOTIFICATION)
                 } else {
                     NotificationManagerCompat.from(applicationContext).cancel(tappedTag, task.id.toInt())
+                    PersistentReminder.restore(applicationContext, task.id)
                 }
             }
             finish()
