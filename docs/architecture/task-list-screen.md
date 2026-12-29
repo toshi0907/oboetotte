@@ -8,4 +8,6 @@
 
 **期日が翌日以降のタスクの完了確認**: `TaskScreen`は受け取った`onToggleDone`をそのまま子に渡さず、`toggleDoneWithConfirmation`(未完了かつ`isDueAfterToday(task.dueAt)`なら`confirmingCompleteTaskId`〈画面回転で消えないよう`rememberSaveable`、`allTasks`から未完了のものを引き当てる〉にセットして確認の`AlertDialog`を表示し、「完了にする」で初めて`onToggleDone`を呼ぶ)を一覧の`TaskTreeRow`・`TaskDetailDialog`・追加直後の`EditTaskDialog`へ渡します。カレンダー表示・サブタスクのツリー・入れ子の詳細/編集ダイアログもこれらを経由するため、アプリ内のすべてのチェックボックスが対象です(未完了に戻す操作は確認しません)。通知の「完了」ボタン側は`docs/architecture/reminder-notifications.md`参照。
 
+**完了直後のタスクの表示**: 「完了済みを表示」がオフでも、完了(`Task.completedAt`)から設定時間以内のトップレベルタスクは`TaskViewModel.tasks`に残します(判定は`RecentlyCompleted.kt`の`Task.isRecentlyCompleted`。並び順は「完了済みを表示」がオンのときと同じで未完了の後ろ)。`tasks`は`transformLatest`で次に時間切れになる時刻まで(最長1分ずつ)待って再判定するため、一覧を開いたままでも自動で消えます。時間は`RecentlyCompletedSettings`(SharedPreferences、0〜1440分、既定10分、0で完了後すぐ非表示)に保存し、設定画面「完了タスク」セクションの先頭で変更します。リスト・タグ・表示フィルタの絞り込みは従来どおり適用され、未完了のみを対象とするフィルタの選択中は表示されません。サブタスクはこの設定に関わらず親のツリー内に常に表示し、カレンダー・ウィジェットは対象外(未完了のみ)です。
+
 **一覧行の高さ**: より多くの項目を1画面に表示できるよう、`TaskTreeRow`の行には上下の余白を付けず、チェックボックスは`CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 32.dp)`で囲んで最小タップ領域を既定の48dpから32dpに縮めています(行全体のタップ・長押しは従来どおり行の全面で受け付けます)。
