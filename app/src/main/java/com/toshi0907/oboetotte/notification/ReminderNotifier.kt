@@ -39,7 +39,7 @@ object ReminderNotifier {
             // 先頭にタグ名を付ける(例: `[太郎] 買い物`)。
             task.titleWithTags(db.taskTagDao().getAll().first()),
             showTaskActions = !task.notifyOnlyMode,
-            url = task.url,
+            openAction = NotificationOpenAction.forTask(context, task),
             dueAt = task.dueAt,
             vibrationPattern = vibrationPattern,
             persistent = PersistentReminder.isEnabled(task),
@@ -58,7 +58,7 @@ object ReminderNotifier {
         notificationId: Long,
         title: String,
         showTaskActions: Boolean,
-        url: String?,
+        openAction: NotificationOpenAction?,
         dueAt: Long?,
         vibrationPattern: VibrationPattern?,
         persistent: Boolean = false,
@@ -135,13 +135,7 @@ object ReminderNotifier {
                 ReminderScheduler.snoozePickerPendingIntent(context, notificationId)
             )
         }
-        if (!url.isNullOrBlank()) {
-            builder.addAction(
-                R.drawable.ic_notification,
-                "リンクを開く",
-                ReminderScheduler.openUrlPendingIntent(context, notificationId, url)
-            )
-        }
+        builder.addOpenAction(context, notificationId, openAction)
         val notification = builder.build()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&

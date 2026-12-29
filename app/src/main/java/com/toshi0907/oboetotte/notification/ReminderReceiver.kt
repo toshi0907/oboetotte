@@ -15,7 +15,7 @@ class ReminderReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.getBooleanExtra(ReminderScheduler.EXTRA_IS_TEST, false)) {
-            ReminderNotifier.showNotification(context, ReminderNotifier.TEST_NOTIFICATION_ID, "テスト通知です。これが届けば設定は正しく動作しています。", showTaskActions = false, url = null, dueAt = null, vibrationPattern = null)
+            ReminderNotifier.showNotification(context, ReminderNotifier.TEST_NOTIFICATION_ID, "テスト通知です。これが届けば設定は正しく動作しています。", showTaskActions = false, openAction = null, dueAt = null, vibrationPattern = null)
             return
         }
 
