@@ -50,6 +50,8 @@ import com.toshi0907.oboetotte.update.AppUpdateCheckSettings
 import com.toshi0907.oboetotte.widget.refreshTaskWidget
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -57,6 +59,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
@@ -392,6 +395,11 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
         MutableStateFlow(CompletedTaskCleanupSettings.getRetentionDays(application))
     val completedTaskCleanupRetentionDays: StateFlow<Int> = _completedTaskCleanupRetentionDays
 
+    private val _recentlyCompletedVisibleMinutes =
+        MutableStateFlow(RecentlyCompletedSettings.getVisibleMinutes(application))
+    /** 「完了済みを表示」がオフでも、完了直後のタスクを一覧に表示し続ける時間(分)。0なら表示しない。 */
+    val recentlyCompletedVisibleMinutes: StateFlow<Int> = _recentlyCompletedVisibleMinutes
+
     private val _noDueReviewEnabled = MutableStateFlow(NoDueReviewSettings.isEnabled(application))
     /** 期限なしタスクの週次見直し通知の有効/無効(既定は無効)。 */
     val noDueReviewEnabled: StateFlow<Boolean> = _noDueReviewEnabled
@@ -572,16 +580,38 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * 一覧に表示するトップレベルのタスク。「完了済みを表示」がオフの場合も、完了から
+     * [recentlyCompletedVisibleMinutes]分以内のタスクは表示する。
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
     val tasks: StateFlow<List<Task>> = combine(
         allTasks,
         _selectedListId,
         _selectedTagId,
-        _showCompleted
-    ) { tasks, listId, tagId, showCompleted ->
+        _showCompleted,
+        _recentlyCompletedVisibleMinutes
+    ) { tasks, listId, tagId, showCompleted, visibleMinutes ->
         val byList = tasks.filter {
             it.parentTaskId == null && it.matchesListFilter(listId) && it.matchesTagFilter(tagId)
         }
-        if (showCompleted) byList else byList.filter { !it.isDone }
+        // 「完了済みを表示」がオンなら時間で絞り込まない(null)。
+        byList to visibleMinutes.takeUnless { showCompleted }
+    }.transformLatest { (byList, visibleMinutes) ->
+        if (visibleMinutes == null) {
+            emit(byList)
+            return@transformLatest
+        }
+        // 表示時間を過ぎたタスクが一覧を開いたままでも消えるよう、対象が無くなるまで判定し直す。
+        while (true) {
+            val now = System.currentTimeMillis()
+            val recent = byList.filter { it.isRecentlyCompleted(now, visibleMinutes) }
+            val recentIds = recent.mapTo(HashSet()) { it.id }
+            emit(byList.filter { !it.isDone || it.id in recentIds })
+            val nextExpiry = recent.minOfOrNull { (it.completedAt ?: now) + visibleMinutes * 60_000L } ?: break
+            // delayは端末のスリープ中に進まないため、復帰後に長く残らないよう1分を上限に区切る。
+            delay((nextExpiry - now).coerceIn(1L, 60_000L))
+        }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     fun selectList(listId: Long?) {
@@ -1342,6 +1372,13 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
         _completedTaskCleanupRetentionDays.value = CompletedTaskCleanupSettings.getRetentionDays(appContext)
         logOperation("設定変更", "完了タスクの自動削除までの日数: ${_completedTaskCleanupRetentionDays.value}日")
         viewModelScope.launch { CompletedTaskCleanup.run(appContext) }
+    }
+
+    /** 完了直後のタスクを一覧に表示し続ける時間を変更する。0〜1440分の範囲に丸められる。 */
+    fun setRecentlyCompletedVisibleMinutes(minutes: Int) {
+        RecentlyCompletedSettings.setVisibleMinutes(appContext, minutes)
+        _recentlyCompletedVisibleMinutes.value = RecentlyCompletedSettings.getVisibleMinutes(appContext)
+        logOperation("設定変更", "完了後に表示する時間: ${_recentlyCompletedVisibleMinutes.value}分")
     }
 
     /**

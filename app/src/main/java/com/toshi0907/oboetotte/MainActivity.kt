@@ -349,6 +349,8 @@ class MainActivity : ComponentActivity() {
                     val operationLogs by taskViewModel.operationLogs.collectAsState()
                     val completedTaskCleanupEnabled by taskViewModel.completedTaskCleanupEnabled.collectAsState()
                     val compressImagesEnabled by taskViewModel.compressImagesEnabled.collectAsState()
+                    val recentlyCompletedVisibleMinutes by
+                        taskViewModel.recentlyCompletedVisibleMinutes.collectAsState()
                     val completedTaskCleanupRetentionDays by
                         taskViewModel.completedTaskCleanupRetentionDays.collectAsState()
                     val locationTrackingIntervalMinutes by
@@ -666,6 +668,8 @@ class MainActivity : ComponentActivity() {
                                     onSetCompletedTaskCleanupEnabled = taskViewModel::setCompletedTaskCleanupEnabled,
                                     completedTaskCleanupRetentionDays = completedTaskCleanupRetentionDays,
                                     onSetCompletedTaskCleanupRetentionDays = taskViewModel::setCompletedTaskCleanupRetentionDays,
+                                    recentlyCompletedVisibleMinutes = recentlyCompletedVisibleMinutes,
+                                    onSetRecentlyCompletedVisibleMinutes = taskViewModel::setRecentlyCompletedVisibleMinutes,
                                     noDueReviewEnabled = noDueReviewEnabled,
                                     onSetNoDueReviewEnabled = taskViewModel::setNoDueReviewEnabled,
                                     noDueReviewDayOfWeek = noDueReviewDayOfWeek,
@@ -2216,6 +2220,8 @@ fun SettingsScreen(
     onSetCompletedTaskCleanupEnabled: (Boolean) -> Unit = {},
     completedTaskCleanupRetentionDays: Int = CompletedTaskCleanupSettings.DEFAULT_RETENTION_DAYS,
     onSetCompletedTaskCleanupRetentionDays: (Int) -> Unit = {},
+    recentlyCompletedVisibleMinutes: Int = RecentlyCompletedSettings.DEFAULT_VISIBLE_MINUTES,
+    onSetRecentlyCompletedVisibleMinutes: (Int) -> Unit = {},
     noDueReviewEnabled: Boolean = false,
     onSetNoDueReviewEnabled: (Boolean) -> Unit = {},
     noDueReviewDayOfWeek: DayOfWeek = NoDueReviewSettings.DEFAULT_DAY_OF_WEEK,
@@ -2639,6 +2645,36 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.titleSmall,
                 modifier = Modifier.padding(top = 8.dp)
             )
+            var visibleMinutesInput by remember(recentlyCompletedVisibleMinutes) {
+                mutableStateOf(recentlyCompletedVisibleMinutes.toString())
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(top = 4.dp)
+            ) {
+                OutlinedTextField(
+                    value = visibleMinutesInput,
+                    onValueChange = { visibleMinutesInput = it.filter { c -> c.isDigit() } },
+                    label = { Text("完了後に表示する時間(分)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.width(220.dp)
+                )
+                TextButton(onClick = {
+                    val minutes = visibleMinutesInput.toIntOrNull()?.coerceIn(
+                        RecentlyCompletedSettings.MIN_VISIBLE_MINUTES,
+                        RecentlyCompletedSettings.MAX_VISIBLE_MINUTES
+                    )
+                    if (minutes != null) {
+                        // 自動削除の日数と同じく、丸めた値を入力欄へ明示的に反映する。
+                        visibleMinutesInput = minutes.toString()
+                        onSetRecentlyCompletedVisibleMinutes(minutes)
+                    }
+                }) {
+                    Text("保存")
+                }
+            }
             FilterChip(
                 selected = completedTaskCleanupEnabled,
                 onClick = { onSetCompletedTaskCleanupEnabled(!completedTaskCleanupEnabled) },
