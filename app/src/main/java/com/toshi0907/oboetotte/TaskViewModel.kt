@@ -1044,6 +1044,7 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         onRegistered()
+        PersistentReminder.syncAfterAttachmentChange(appContext, groupId)
         logOperation("添付ファイル追加", "${task.logLabel()} ${copied.fileName}", groupId)
         if (pruned.isNotEmpty()) {
             logOperation(
@@ -1064,6 +1065,7 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                 AttachmentStorage.delete(appContext, attachment.storedFileName)
             }
             // 添付ファイルのtaskIdは添付先タスクのattachmentGroupId()。
+            PersistentReminder.syncAfterAttachmentChange(appContext, attachment.taskId)
             logOperation("添付ファイル削除", attachment.fileName, attachment.taskId)
         }
     }

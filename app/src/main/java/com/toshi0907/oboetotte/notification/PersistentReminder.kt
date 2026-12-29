@@ -7,6 +7,7 @@ import android.util.Log
 import androidx.core.app.NotificationManagerCompat
 import com.toshi0907.oboetotte.data.AppDatabase
 import com.toshi0907.oboetotte.data.Task
+import com.toshi0907.oboetotte.data.attachmentGroupId
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -80,6 +81,22 @@ object PersistentReminder {
             restoreLocked(context, latest.id)
         } else if (isEnabled(before) || isEnabled(after)) {
             cancel(context, latest.id)
+        }
+    }
+
+    /**
+     * 添付ファイルの追加・削除後に、[groupId]を`attachmentGroupId()`として持つタスクの常駐通知を無音で表示し直し、
+     * 「添付を開く」ボタンの有無を反映する。[syncAll]と同じく、失敗してもログに残すのみで例外は投げない。
+     */
+    suspend fun syncAfterAttachmentChange(context: Context, groupId: Long) {
+        try {
+            serialized {
+                AppDatabase.getInstance(context).taskDao().getPendingWithDueDate()
+                    .filter { it.attachmentGroupId() == groupId && shouldShow(it) }
+                    .forEach { restoreLocked(context, it.id) }
+            }
+        } catch (e: Exception) {
+            Log.w("PersistentReminder", "添付ファイル変更後の常駐通知の同期に失敗しました", e)
         }
     }
 
