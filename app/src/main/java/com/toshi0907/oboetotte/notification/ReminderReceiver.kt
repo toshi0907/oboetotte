@@ -47,6 +47,7 @@ class ReminderReceiver : BroadcastReceiver() {
                         // 通知が実際に表示できた時点でのみ完了扱いにする(権限が無く表示できなかった
                         // 場合は完了させず、通知されないままタスクが消えてしまうことを避ける)。
                         // 繰り返しタスクの次回分生成・アラーム再スケジュールもTaskCompletion.completeに含まれる。
+                        ReminderNotifier.cancelCompletedInstances(context, task)
                         // 表示したばかりの通知は、ユーザーがタップまたはスワイプするまで残す。
                         TaskCompletion.complete(
                             context,

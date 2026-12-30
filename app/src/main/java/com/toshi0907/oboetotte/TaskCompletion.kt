@@ -53,7 +53,13 @@ object TaskCompletion {
         // 古い可能性があるため、DBへの書き込み結果そのものを正としてチェックする)。
         val completedAt = System.currentTimeMillis()
         val updatedRows = taskDao.setDone(task.id, true, completedAt)
-        if (updatedRows == 0) return
+        if (updatedRows == 0) {
+            // 通知の表示と並行して完了・削除されていた場合、残す指定でも古い通知になるため消す。
+            if (keepDueNotification) {
+                NotificationManagerCompat.from(context).cancel(ReminderScheduler.NOTIFICATION_TAG_DUE, task.id.toInt())
+            }
+            return
+        }
         // 上の消去から完了状態への更新までの間に常駐通知が再表示された場合に備え、更新後にもう一度消す。
         if (!keepDueNotification) {
             NotificationManagerCompat.from(context).cancel(ReminderScheduler.NOTIFICATION_TAG_DUE, task.id.toInt())

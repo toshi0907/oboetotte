@@ -16,6 +16,7 @@ import com.toshi0907.oboetotte.R
 import com.toshi0907.oboetotte.data.AppDatabase
 import com.toshi0907.oboetotte.data.Task
 import com.toshi0907.oboetotte.data.VibrationPattern
+import com.toshi0907.oboetotte.data.attachmentGroupId
 import com.toshi0907.oboetotte.data.titleWithTags
 import kotlinx.coroutines.flow.first
 
@@ -45,6 +46,24 @@ object ReminderNotifier {
             persistent = PersistentReminder.isEnabled(task),
             silent = silent
         )
+    }
+
+    /**
+     * [task]と同じ繰り返しシリーズの、完了済みの回の期限日時通知を消す。通知のみタスクは完了後も通知を残し、
+     * 回ごとに通知IDが異なるため、消さないと回を重ねるたびに通知が溜まり続ける。
+     */
+    suspend fun cancelCompletedInstances(context: Context, task: Task) {
+        val notificationManager =
+            context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val taskDao = AppDatabase.getInstance(context).taskDao()
+        notificationManager.activeNotifications
+            .filter { it.tag == ReminderScheduler.NOTIFICATION_TAG_DUE && it.id != task.id.toInt() }
+            .forEach { active ->
+                val other = taskDao.getById(active.id.toLong()) ?: return@forEach
+                if (other.isDone && other.attachmentGroupId() == task.attachmentGroupId()) {
+                    notificationManager.cancel(active.tag, active.id)
+                }
+            }
     }
 
     /**
