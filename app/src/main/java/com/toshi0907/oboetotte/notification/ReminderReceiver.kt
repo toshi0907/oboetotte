@@ -15,7 +15,7 @@ class ReminderReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.getBooleanExtra(ReminderScheduler.EXTRA_IS_TEST, false)) {
-            ReminderNotifier.showNotification(context, ReminderNotifier.TEST_NOTIFICATION_ID, "テスト通知です。これが届けば設定は正しく動作しています。", showTaskActions = false, url = null, dueAt = null, vibrationPattern = null)
+            ReminderNotifier.showNotification(context, ReminderNotifier.TEST_NOTIFICATION_ID, "テスト通知です。これが届けば設定は正しく動作しています。", showTaskActions = false, openAction = null, dueAt = null, vibrationPattern = null)
             return
         }
 
@@ -47,7 +47,14 @@ class ReminderReceiver : BroadcastReceiver() {
                         // 通知が実際に表示できた時点でのみ完了扱いにする(権限が無く表示できなかった
                         // 場合は完了させず、通知されないままタスクが消えてしまうことを避ける)。
                         // 繰り返しタスクの次回分生成・アラーム再スケジュールもTaskCompletion.completeに含まれる。
-                        TaskCompletion.complete(context, task, OperationLogSource.AUTO)
+                        ReminderNotifier.cancelCompletedInstances(context, task)
+                        // 表示したばかりの通知は、ユーザーがタップまたはスワイプするまで残す。
+                        TaskCompletion.complete(
+                            context,
+                            task,
+                            OperationLogSource.AUTO,
+                            keepDueNotification = true
+                        )
                     } else {
                         // オートスヌーズが設定されたタスクは、未完了のまま指定間隔が経過するたびに
                         // 再通知を繰り返す(上限なし)。手動スヌーズ・アプリ側の編集等でこのアラームの

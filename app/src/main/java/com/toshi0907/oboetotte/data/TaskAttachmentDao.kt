@@ -20,6 +20,10 @@ interface TaskAttachmentDao {
     @Query("SELECT * FROM task_attachments WHERE taskId = :taskId ORDER BY createdAt ASC")
     suspend fun getForTask(taskId: Long): List<TaskAttachment>
 
+    /** 最新の添付ファイル。新旧は保持件数による自動削除(AttachmentRetention)と同じくid(追加順)で判定する。 */
+    @Query("SELECT * FROM task_attachments WHERE taskId = :taskId ORDER BY id DESC LIMIT 1")
+    suspend fun getLatestForTask(taskId: Long): TaskAttachment?
+
     @Delete
     suspend fun delete(attachment: TaskAttachment)
 

@@ -23,15 +23,24 @@ import java.time.ZoneId
  * (操作の経路、[com.toshi0907.oboetotte.oplog.OperationLogSource])付きで操作ログを記録する。
  */
 object TaskCompletion {
-    suspend fun complete(context: Context, task: Task, source: String) {
-        // アプリ内のチェックボックスや「通知のみタスク」の自動完了など、通知の「完了」ボタン
+    /**
+     * @param keepDueNotification trueなら表示中の期限日時通知を消さずに残す。表示と同時に完了する
+     * 「通知のみタスク」の自動完了用(消すと通知を見ることも「リンクを開く」等を押すこともできないため)。
+     */
+    suspend fun complete(
+        context: Context,
+        task: Task,
+        source: String,
+        keepDueNotification: Boolean = false
+    ) {
+        // アプリ内のチェックボックスなど、通知の「完了」ボタン
         // (notification/CompleteReceiver、既にここへ来る前に自身の通知を消去済み)以外の経路で
         // 完了させた場合、そのタスクの期限日時・位置情報の通知が表示されたまま残ってしまう
         // (アラームのキャンセルとは別に、表示済みの通知自体は明示的にcancelしないと消えない)。
         // 完了処理の入口をここに集約しているため、ここで両タグとも消去しておけば経路によらず
-        // 常に同期する。
+        // 常に同期する(keepDueNotificationの場合の期限日時通知を除く)。
         NotificationManagerCompat.from(context).apply {
-            cancel(ReminderScheduler.NOTIFICATION_TAG_DUE, task.id.toInt())
+            if (!keepDueNotification) cancel(ReminderScheduler.NOTIFICATION_TAG_DUE, task.id.toInt())
             cancel(ReminderScheduler.NOTIFICATION_TAG_LOCATION, task.id.toInt())
         }
 
@@ -44,9 +53,17 @@ object TaskCompletion {
         // 古い可能性があるため、DBへの書き込み結果そのものを正としてチェックする)。
         val completedAt = System.currentTimeMillis()
         val updatedRows = taskDao.setDone(task.id, true, completedAt)
-        if (updatedRows == 0) return
+        if (updatedRows == 0) {
+            // 通知の表示と並行して完了・削除されていた場合、残す指定でも古い通知になるため消す。
+            if (keepDueNotification) {
+                NotificationManagerCompat.from(context).cancel(ReminderScheduler.NOTIFICATION_TAG_DUE, task.id.toInt())
+            }
+            return
+        }
         // 上の消去から完了状態への更新までの間に常駐通知が再表示された場合に備え、更新後にもう一度消す。
-        NotificationManagerCompat.from(context).cancel(ReminderScheduler.NOTIFICATION_TAG_DUE, task.id.toInt())
+        if (!keepDueNotification) {
+            NotificationManagerCompat.from(context).cancel(ReminderScheduler.NOTIFICATION_TAG_DUE, task.id.toInt())
+        }
         // チェックリストは詳細画面から別のコルーチンで更新されるため、渡されたスナップショットではなく
         // DBの最新値を次回分へ引き継ぐ(他の項目は従来どおりスナップショットを使う)。
         val latest = taskDao.getById(task.id) ?: task

@@ -50,7 +50,7 @@ class GeofenceConfirmWorker(
             taskId,
             // 先頭にタグ名を付ける(例: `[太郎] 買い物`)。
             task.titleWithTags(db.taskTagDao().getAll().first()),
-            task.url,
+            NotificationOpenAction.forTask(applicationContext, task),
             vibrationPattern
         )
         if (posted) {

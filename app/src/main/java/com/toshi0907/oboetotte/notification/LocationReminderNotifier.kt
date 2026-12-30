@@ -32,7 +32,7 @@ object LocationReminderNotifier {
         context: Context,
         taskId: Long,
         title: String,
-        url: String?,
+        openAction: NotificationOpenAction?,
         vibrationPattern: VibrationPattern? = null
     ): Boolean {
         val notificationManager =
@@ -77,13 +77,7 @@ object LocationReminderNotifier {
                 "完了",
                 ReminderScheduler.locationCompletePendingIntent(context, taskId)
             )
-        if (!url.isNullOrBlank()) {
-            builder.addAction(
-                R.drawable.ic_notification,
-                "リンクを開く",
-                ReminderScheduler.openUrlPendingIntent(context, taskId, url)
-            )
-        }
+        builder.addOpenAction(context, taskId, openAction)
         val notification = builder.build()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
