@@ -1004,6 +1004,17 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
             onFailed()
             return
         }
+        // 登録後の自動削除・通知の更新等だけが漏れないよう、途中で画面が閉じられても最後まで実行する。
+        withContext(NonCancellable) { storeAttachment(task, copied, onFailed, onRegistered) }
+    }
+
+    /** コピー済みのファイル[copied]をDBに登録し、保持件数を超えた分の削除・常駐通知の更新・操作ログの記録を行う。 */
+    private suspend fun storeAttachment(
+        task: Task,
+        copied: AttachmentStorage.CopiedFile,
+        onFailed: () -> Unit,
+        onRegistered: suspend () -> Unit
+    ) {
         val groupId = task.attachmentGroupId()
         // 複数ファイルを同時に選んだ場合も、追加と保持件数を超えた分の削除を1件ずつ直列に行う
         // (並行に数えると削除し過ぎたり、超過分が残ったりするため)。nullは登録に失敗したことを表す。
@@ -1027,8 +1038,7 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
             // 繰り返しシリーズで「最新N件」を選んでいる場合、件数を超えた古い添付をDB行・実体とも削除する。
             val keepCount = taskDao.getAttachmentKeepCountForGroup(groupId) ?: return@withLock emptyList<TaskAttachment>()
             val toPrune = AttachmentRetention.attachmentsToPrune(taskAttachmentDao.getForTask(groupId), keepCount)
-            // DB行の削除と実体の削除の間でキャンセルされると参照の無いファイルが残るため、まとめて最後まで行う。
-            withContext(NonCancellable + Dispatchers.IO) {
+            withContext(Dispatchers.IO) {
                 toPrune.forEach {
                     taskAttachmentDao.delete(it)
                     AttachmentStorage.delete(appContext, it.storedFileName)
@@ -1038,7 +1048,7 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (pruned == null) {
             // DBに登録されなかったコピーは参照されないため残さない。
-            withContext(NonCancellable + Dispatchers.IO) { AttachmentStorage.delete(appContext, copied.storedFileName) }
+            withContext(Dispatchers.IO) { AttachmentStorage.delete(appContext, copied.storedFileName) }
             Toast.makeText(appContext, "ファイルを添付できませんでした", Toast.LENGTH_LONG).show()
             onFailed()
             return
@@ -1060,13 +1070,16 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteAttachment(attachment: TaskAttachment) {
         viewModelScope.launch {
-            taskAttachmentDao.delete(attachment)
-            withContext(Dispatchers.IO) {
-                AttachmentStorage.delete(appContext, attachment.storedFileName)
+            // DB行の削除後に実体の削除や通知の更新だけが漏れないよう、途中で画面が閉じられても最後まで実行する。
+            withContext(NonCancellable) {
+                taskAttachmentDao.delete(attachment)
+                withContext(Dispatchers.IO) {
+                    AttachmentStorage.delete(appContext, attachment.storedFileName)
+                }
+                // 添付ファイルのtaskIdは添付先タスクのattachmentGroupId()。
+                PersistentReminder.syncAfterAttachmentChange(appContext, attachment.taskId)
+                logOperation("添付ファイル削除", attachment.fileName, attachment.taskId)
             }
-            // 添付ファイルのtaskIdは添付先タスクのattachmentGroupId()。
-            PersistentReminder.syncAfterAttachmentChange(appContext, attachment.taskId)
-            logOperation("添付ファイル削除", attachment.fileName, attachment.taskId)
         }
     }
 

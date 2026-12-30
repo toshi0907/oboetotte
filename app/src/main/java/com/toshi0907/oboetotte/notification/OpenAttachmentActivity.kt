@@ -4,6 +4,7 @@ import android.app.PendingIntent
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.util.Log
 import android.widget.Toast
@@ -64,11 +65,12 @@ class OpenAttachmentActivity : ComponentActivity() {
         private const val EXTRA_ATTACHMENT_GROUP_ID = "attachment_group_id"
 
         /**
-         * [groupId]はタスクの`attachmentGroupId()`。宛先のActivityが他の通知ボタンと異なるため、
-         * リクエストコードをずらさなくても別の[PendingIntent]として区別される。
+         * [groupId]はタスクの`attachmentGroupId()`。[PendingIntent]の同一性にはextrasが含まれず、リクエストコードは
+         * Intに切り詰められるため、グループ同士を確実に区別できるようdataにも[groupId]を含める(宛先の指定には使わない)。
          */
         fun pendingIntent(context: Context, groupId: Long): PendingIntent {
             val intent = Intent(context, OpenAttachmentActivity::class.java).apply {
+                data = Uri.parse("oboetotte://attachment-group/$groupId")
                 putExtra(EXTRA_ATTACHMENT_GROUP_ID, groupId)
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK
             }
