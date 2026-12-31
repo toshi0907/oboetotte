@@ -1844,7 +1844,7 @@ private fun LinkifiedMemoText(memo: String) {
 
 /**
  * タスク行タップで最初に開く読み取り専用の確認ダイアログ。[EditTaskDialog]と同じ項目
- * (タイトル・リスト・URL・期限・繰り返し・位置情報・メモ・添付ファイル・サブタスク一覧)を
+ * (タイトル・リスト・期限・繰り返し・位置情報・URL・メモ・添付ファイル・サブタスク一覧)を
  * すべて表示するが、値を書き換える操作は上部の「編集」ボタンから[EditTaskDialog]を開いた
  * 先でのみ行う(添付ファイルの追加・削除、サブタスクの追加もここには置かない)。チェックボックスに
  * よる完了/未完了の切り替えと添付ファイルを開く操作は、一覧行と同様にここでも直接行える。
@@ -1941,14 +1941,6 @@ fun TaskDetailDialog(
                 if (tagNames.isNotEmpty()) {
                     Text(text = "タグ: ${tagNames.joinToString("、")}", style = MaterialTheme.typography.bodyMedium)
                 }
-                current.url?.let { url ->
-                    Text(
-                        text = url,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.clickable { openUrl(context, url) }
-                    )
-                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -2006,6 +1998,14 @@ fun TaskDetailDialog(
                     }
                 }
                 locationLabel(current)?.let { Text(text = it) }
+                current.url?.let { url ->
+                    Text(
+                        text = url,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.clickable { openUrl(context, url) }
+                    )
+                }
                 if (!current.memo.isNullOrBlank()) {
                     Text(text = "メモ", style = MaterialTheme.typography.titleSmall)
                     LinkifiedMemoText(memo = current.memo)
@@ -4353,13 +4353,6 @@ fun EditTaskDialog(
                         }
                     }
                 }
-                EditTaskSectionTitle("URL")
-                OutlinedTextField(
-                    value = url,
-                    onValueChange = { url = it },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
                 EditTaskSectionTitle("期限")
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -4830,6 +4823,14 @@ fun EditTaskDialog(
                         Text("位置をクリア")
                     }
                 }
+
+                EditTaskSectionTitle("URL")
+                OutlinedTextField(
+                    value = url,
+                    onValueChange = { url = it },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
 
                 EditTaskSectionTitle("メモ")
                 OutlinedTextField(
