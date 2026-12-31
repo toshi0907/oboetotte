@@ -11,7 +11,6 @@ import com.toshi0907.oboetotte.calendarsync.CalendarSyncObserver
 @Database(
     entities = [
         Task::class,
-        TaskList::class,
         SavedLocation::class,
         TaskAttachment::class,
         NotificationLog::class,
@@ -23,12 +22,11 @@ import com.toshi0907.oboetotte.calendarsync.CalendarSyncObserver
         ChecklistTemplate::class,
         CalendarSyncEvent::class
     ],
-    version = 36,
+    version = 37,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun taskDao(): TaskDao
-    abstract fun taskListDao(): TaskListDao
     abstract fun savedLocationDao(): SavedLocationDao
     abstract fun taskAttachmentDao(): TaskAttachmentDao
     abstract fun notificationLogDao(): NotificationLogDao
@@ -367,6 +365,64 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        // リスト機能の削除(Issue #183)に伴い、task_listsテーブルとtasks.listId列を落とす。MIGRATION_20_21と同じく、
+        // 新しいテーブルに残す列だけをコピーして入れ替える(ALTER TABLE DROP COLUMNは端末によって使えないため)。
+        private val MIGRATION_36_37 = object : Migration(36, 37) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val columns =
+                    "id, title, isDone, dueAt, parentTaskId, repeatRule, repeatDaysOfWeek, " +
+                    "repeatIntervalDays, repeatDates, skipHolidays, pauseStartDate, pauseEndDate, " +
+                    "locationName, latitude, longitude, radiusMeters, notifyOnArrival, notifyOnDeparture, " +
+                    "url, memo, checklist, seriesId, autoSnoozeMinutes, notifyOnlyMode, " +
+                    "persistentNotification, vibrationPatternId, completedAt, tagIds, postponeCount, " +
+                    "attachmentKeepCount"
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `tasks_new` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`title` TEXT NOT NULL, " +
+                        "`isDone` INTEGER NOT NULL, " +
+                        "`dueAt` INTEGER, " +
+                        "`parentTaskId` INTEGER, " +
+                        "`repeatRule` TEXT, " +
+                        "`repeatDaysOfWeek` TEXT, " +
+                        "`repeatIntervalDays` INTEGER, " +
+                        "`repeatDates` TEXT, " +
+                        "`skipHolidays` INTEGER NOT NULL, " +
+                        "`pauseStartDate` TEXT, " +
+                        "`pauseEndDate` TEXT, " +
+                        "`locationName` TEXT, " +
+                        "`latitude` REAL, " +
+                        "`longitude` REAL, " +
+                        "`radiusMeters` INTEGER, " +
+                        "`notifyOnArrival` INTEGER NOT NULL, " +
+                        "`notifyOnDeparture` INTEGER NOT NULL, " +
+                        "`url` TEXT, " +
+                        "`memo` TEXT, " +
+                        "`checklist` TEXT, " +
+                        "`seriesId` INTEGER, " +
+                        "`autoSnoozeMinutes` INTEGER, " +
+                        "`notifyOnlyMode` INTEGER NOT NULL, " +
+                        "`persistentNotification` INTEGER NOT NULL, " +
+                        "`vibrationPatternId` INTEGER, " +
+                        "`completedAt` INTEGER, " +
+                        "`tagIds` TEXT, " +
+                        "`postponeCount` INTEGER NOT NULL, " +
+                        "`attachmentKeepCount` INTEGER)"
+                )
+                db.execSQL("INSERT INTO `tasks_new` ($columns) SELECT $columns FROM `tasks`")
+                // AUTOINCREMENTの採番を引き継ぐ。引き継がないと採番が現存する最大IDまで戻り、削除済みタスクのIDが
+                // 新しいタスクに再利用されて、IDで紐づく操作ログ(taskGroupId)等が別のタスクのものとして扱われる。
+                db.execSQL("DELETE FROM sqlite_sequence WHERE name = 'tasks_new'")
+                db.execSQL(
+                    "INSERT INTO sqlite_sequence (name, seq) " +
+                        "SELECT 'tasks_new', seq FROM sqlite_sequence WHERE name = 'tasks'"
+                )
+                db.execSQL("DROP TABLE `tasks`")
+                db.execSQL("ALTER TABLE `tasks_new` RENAME TO `tasks`")
+                db.execSQL("DROP TABLE IF EXISTS `task_lists`")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -404,7 +460,8 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_32_33,
                         MIGRATION_33_34,
                         MIGRATION_34_35,
-                        MIGRATION_35_36
+                        MIGRATION_35_36,
+                        MIGRATION_36_37
                     )
                     .fallbackToDestructiveMigration()
                     .build().also {

@@ -23,7 +23,7 @@ class AnonymizedBackupImportException : IOException("匿名化バックアップ
  * 同じJSON構造のまま、ユーザーが入力した自由テキスト・位置情報・添付ファイルの実体などの詳細情報を
  * 伏せたプレーンJSONを書き出す。ID同士の関連と日時はそのまま残す。
  *
- * - 自由テキスト(タスク名・URL・メモ・チェックリスト項目・タグ名・リスト名など)は文字数のみ
+ * - 自由テキスト(タスク名・URL・メモ・チェックリスト項目・タグ名など)は文字数のみ
  *   (`{"len":12}`)にする。チェックリストは項目ごとのチェック状態と文字数の配列にする。
  * - 位置情報は緯度経度・場所の名称を削除し、半径・到着/離脱の通知設定などの設定値のみ残す
  *   (タスクには位置情報リマインダーの利用有無として`hasLocation`を追加する)。
@@ -50,7 +50,6 @@ object AnonymizedBackup {
 
     private suspend fun buildJson(context: Context): JSONObject {
         val db = AppDatabase.getInstance(context)
-        val lists = db.taskListDao().getAll().first()
         val tasks = db.taskDao().getAll().first()
         // 通常バックアップと同じく、タグはタスクより後に読む(定義の無いタグへの参照を入れないため)。
         val tags = db.taskTagDao().getAll().first()
@@ -68,7 +67,6 @@ object AnonymizedBackup {
             put("version", BackupManager.FORMAT_VERSION)
             put(KEY_ANONYMIZED, true)
             put("exportedAt", System.currentTimeMillis())
-            put("lists", JSONArray(lists.map { JSONObject().put("id", it.id).put("name", textInfo(it.name)) }))
             put(
                 "tags",
                 JSONArray(
@@ -87,7 +85,6 @@ object AnonymizedBackup {
                             put("title", textInfo(task.title))
                             put("isDone", task.isDone)
                             put("dueAt", task.dueAt ?: JSONObject.NULL)
-                            put("listId", task.listId ?: JSONObject.NULL)
                             put("parentTaskId", task.parentTaskId ?: JSONObject.NULL)
                             // 文字列のカテゴリ値・日付は、インポートしたバックアップ経由で任意の文字列が
                             // 入りうるため、既知の値・正規化した形式のみ残す(それ以外は不明扱い)。

@@ -19,7 +19,6 @@ import com.toshi0907.oboetotte.data.OperationLog
 import com.toshi0907.oboetotte.data.SavedLocation
 import com.toshi0907.oboetotte.data.Task
 import com.toshi0907.oboetotte.data.TaskAttachment
-import com.toshi0907.oboetotte.data.TaskList
 import com.toshi0907.oboetotte.data.TagColors
 import com.toshi0907.oboetotte.data.TaskTag
 import com.toshi0907.oboetotte.data.TaskTags
@@ -72,7 +71,6 @@ object BackupManager {
 
     suspend fun export(context: Context, uri: Uri) = withContext(Dispatchers.IO) {
         val db = AppDatabase.getInstance(context)
-        val lists = db.taskListDao().getAll().first()
         val tasks = db.taskDao().getAll().first()
         // タグはタスクより後に読む。読み込みの合間に作成・付与されたタグがあっても、先に読んだタスクには
         // 含まれないため「定義の無いタグへの参照」がバックアップに入らない(合間に削除されたタグへの参照は
@@ -87,17 +85,6 @@ object BackupManager {
         val json = JSONObject().apply {
             put("version", FORMAT_VERSION)
             put("exportedAt", System.currentTimeMillis())
-            put(
-                "lists",
-                JSONArray(
-                    lists.map { list ->
-                        JSONObject().apply {
-                            put("id", list.id)
-                            put("name", list.name)
-                        }
-                    }
-                )
-            )
             put(
                 "tags",
                 JSONArray(
@@ -119,7 +106,6 @@ object BackupManager {
                             put("title", task.title)
                             put("isDone", task.isDone)
                             put("dueAt", task.dueAt ?: JSONObject.NULL)
-                            put("listId", task.listId ?: JSONObject.NULL)
                             put("parentTaskId", task.parentTaskId ?: JSONObject.NULL)
                             put("repeatRule", task.repeatRule ?: JSONObject.NULL)
                             put("repeatDaysOfWeek", task.repeatDaysOfWeek ?: JSONObject.NULL)
@@ -344,11 +330,7 @@ object BackupManager {
             throw AnonymizedBackupImportException()
         }
 
-        val listsJson = json.getJSONArray("lists")
-        val lists = (0 until listsJson.length()).map { i ->
-            val obj = listsJson.getJSONObject(i)
-            TaskList(id = obj.getLong("id"), name = obj.getString("name"))
-        }
+        // リスト機能があった頃のバックアップに含まれるlists・各タスクのlistIdは読まずに無視する(Issue #183)。
 
         // タグ機能追加前のバックアップにはtagsキーが無いため、無ければ空扱いにする。
         val tagsJson = json.optJSONArray("tags")
@@ -397,7 +379,6 @@ object BackupManager {
                 title = obj.getString("title"),
                 isDone = isDone,
                 dueAt = if (obj.isNull("dueAt")) null else obj.getLong("dueAt"),
-                listId = if (obj.isNull("listId")) null else obj.getLong("listId"),
                 parentTaskId = if (obj.isNull("parentTaskId")) null else obj.getLong("parentTaskId"),
                 repeatRule = if (obj.isNull("repeatRule")) null else obj.getString("repeatRule"),
                 repeatDaysOfWeek = if (obj.isNull("repeatDaysOfWeek")) null else obj.getString("repeatDaysOfWeek"),
@@ -608,12 +589,10 @@ object BackupManager {
             val db = AppDatabase.getInstance(context)
             db.withTransaction {
                 db.taskDao().deleteAll()
-                db.taskListDao().deleteAll()
                 db.savedLocationDao().deleteAll()
                 db.taskAttachmentDao().deleteAll()
                 db.vibrationPatternDao().deleteAll()
                 db.taskTagDao().deleteAll()
-                db.taskListDao().insertAll(lists)
                 db.taskTagDao().insertAll(tags)
                 db.taskDao().insertAll(tasks)
                 db.savedLocationDao().insertAll(savedLocations)

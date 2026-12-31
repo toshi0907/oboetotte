@@ -34,7 +34,6 @@ import com.toshi0907.oboetotte.data.OperationLog
 import com.toshi0907.oboetotte.data.SavedLocation
 import com.toshi0907.oboetotte.data.Task
 import com.toshi0907.oboetotte.data.TaskAttachment
-import com.toshi0907.oboetotte.data.TaskList
 import androidx.room.withTransaction
 import com.toshi0907.oboetotte.data.ChecklistTemplate
 import com.toshi0907.oboetotte.data.TagColors
@@ -303,7 +302,6 @@ data class SkipSettings(
 /** [EditTaskDialog]で編集可能な項目をまとめたもの。[TaskViewModel.updateTask]に渡す。 */
 data class TaskEdits(
     val title: String,
-    val listId: Long?,
     val tagIds: String?,
     val dueAt: Long?,
     val repeatRule: String?,
@@ -336,7 +334,6 @@ data class CapturedPhotoRetry(val taskId: Long, val path: String)
 class TaskViewModel(application: Application) : AndroidViewModel(application) {
     private val appContext = application
     private val taskDao = AppDatabase.getInstance(application).taskDao()
-    private val taskListDao = AppDatabase.getInstance(application).taskListDao()
     private val savedLocationDao = AppDatabase.getInstance(application).savedLocationDao()
     private val taskAttachmentDao = AppDatabase.getInstance(application).taskAttachmentDao()
     private val notificationLogDao = AppDatabase.getInstance(application).notificationLogDao()
@@ -345,9 +342,6 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
     private val operationLogDao = AppDatabase.getInstance(application).operationLogDao()
     private val taskTagDao = AppDatabase.getInstance(application).taskTagDao()
     private val checklistTemplateDao = AppDatabase.getInstance(application).checklistTemplateDao()
-
-    val lists: StateFlow<List<TaskList>> = taskListDao.getAll()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val tags: StateFlow<List<TaskTag>> = taskTagDao.getAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -620,9 +614,6 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
     val allTasks: StateFlow<List<Task>> = taskDao.getAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    private val _selectedListId = MutableStateFlow<Long?>(null)
-    val selectedListId: StateFlow<Long?> = _selectedListId
-
     private val _selectedTagId = MutableStateFlow<Long?>(null)
     /** タグの絞り込み。`null`は「すべて」、[UNASSIGNED_TAG_ID]は「タグなし」。 */
     val selectedTagId: StateFlow<Long?> = _selectedTagId
@@ -646,44 +637,38 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
     @OptIn(ExperimentalCoroutinesApi::class)
     val tasks: StateFlow<List<Task>> = combine(
         allTasks,
-        _selectedListId,
         _selectedTagId,
         _showCompleted,
         _recentlyCompletedVisibleMinutes
-    ) { tasks, listId, tagId, showCompleted, visibleMinutes ->
-        val byList = tasks.filter {
-            it.parentTaskId == null && it.matchesListFilter(listId) && it.matchesTagFilter(tagId)
+    ) { tasks, tagId, showCompleted, visibleMinutes ->
+        val filtered = tasks.filter {
+            it.parentTaskId == null && it.matchesTagFilter(tagId)
         }
         // 「完了済みを表示」がオンなら時間で絞り込まない(null)。
-        byList to visibleMinutes.takeUnless { showCompleted }
-    }.transformLatest { (byList, visibleMinutes) ->
+        filtered to visibleMinutes.takeUnless { showCompleted }
+    }.transformLatest { (filtered, visibleMinutes) ->
         if (visibleMinutes == null) {
-            emit(byList)
+            emit(filtered)
             return@transformLatest
         }
         // 表示時間を過ぎたタスクが一覧を開いたままでも消えるよう、対象が無くなるまで判定し直す。
         while (true) {
             val now = System.currentTimeMillis()
-            val recent = byList.filter { it.isRecentlyCompleted(now, visibleMinutes) }
+            val recent = filtered.filter { it.isRecentlyCompleted(now, visibleMinutes) }
             val recentIds = recent.mapTo(HashSet()) { it.id }
-            emit(byList.filter { !it.isDone || it.id in recentIds })
+            emit(filtered.filter { !it.isDone || it.id in recentIds })
             val nextExpiry = recent.minOfOrNull { (it.completedAt ?: now) + visibleMinutes * 60_000L } ?: break
             // delayは端末のスリープ中に進まないため、復帰後に長く残らないよう1分を上限に区切る。
             delay((nextExpiry - now).coerceIn(1L, 60_000L))
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    fun selectList(listId: Long?) {
-        _selectedListId.value = listId
-    }
-
     /**
      * 期限なしタスクの見直し通知([com.toshi0907.oboetotte.review.NoDueReviewReceiver])の
-     * タップ時に呼ぶ。リスト・タグの絞り込みを「すべて」に戻し、表示フィルタを「期限なし」のみにする
+     * タップ時に呼ぶ。タグの絞り込みを「すべて」に戻し、表示フィルタを「期限なし」のみにする
      * (通知の件数と一覧の表示件数を一致させるため)。
      */
     fun showOnlyNoDueTasks() {
-        _selectedListId.value = null
         _selectedTagId.value = null
         _activeDisplayFilters.value = setOf(TaskDisplayFilter.NO_DUE)
     }
@@ -703,23 +688,18 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
     fun addTask(title: String, onAdded: (Task) -> Unit = {}) {
         val trimmed = title.trim()
         if (trimmed.isEmpty()) return
-        // 追加操作の時点で選択していたリスト・タグを使う(登録待ちの間にドロワーで選び直されても変わらないよう、
+        // 追加操作の時点で選択していたタグを使う(登録待ちの間にドロワーで選び直されても変わらないよう、
         // コルーチンの起動前に読み取る)。
-        val selectedListId = _selectedListId.value
         val selectedTagId = _selectedTagId.value
         viewModelScope.launch {
-            // 「リスト未登録」フィルタ選択中の追加は、実在しないリストID(UNASSIGNED_LIST_ID)
-            // ではなくlistId = nullとして登録する。
-            val listId = selectedListId.takeUnless { it == UNASSIGNED_LIST_ID }
             val inserted = tagMutex.withLock {
-                // タグも同様に、絞り込み中のタグ(「タグなし」以外。削除済みのものは除く)を付与して登録する。
+                // 絞り込み中のタグ(「タグなし」以外。削除済みのものは除く)を付与して登録する。
                 val existingTagIds = taskTagDao.getAll().first().map { it.id }.toSet()
                 val tagIds = selectedTagId
                     ?.takeIf { it in existingTagIds }
                     ?.let { TaskTags.format(listOf(it)) }
                 val newTask = Task(
                     title = trimmed,
-                    listId = listId,
                     tagIds = tagIds,
                     dueAt = System.currentTimeMillis() + DEFAULT_DUE_DELAY_MILLIS
                 )
@@ -780,7 +760,6 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                 val existingTagIds = taskTagDao.getAll().first().map { it.id }.toSet()
                 val edited = base.copy(
                     title = trimmed,
-                    listId = edits.listId,
                     tagIds = TaskTags.format(TaskTags.parse(edits.tagIds).filter { it in existingTagIds }),
                     dueAt = edits.dueAt,
                     // 未完了のタスクの期限を後ろへずらした場合は先送り回数を増やす。祝日・一時停止期間の自動補正
@@ -867,12 +846,7 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
             val changes = describeTaskChanges(
                 before = current,
                 after = updated,
-                // 名前の引き当てが必要な場合(リスト・バイブレーションパターンを変更した場合)のみ読み込む。
-                listNames = if (current.listId != updated.listId) {
-                    taskListDao.getAll().first().associate { it.id to it.name }
-                } else {
-                    emptyMap()
-                },
+                // 名前の引き当てが必要な場合(バイブレーションパターン・タグを変更した場合)のみ読み込む。
                 patternNames = if (current.vibrationPatternId != updated.vibrationPatternId) {
                     vibrationPatternDao.getAll().first().associate { it.id to it.name }
                 } else {
@@ -1155,35 +1129,6 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
             ReminderScheduler.schedule(appContext, newSubtask.copy(id = id))
             logOperation("サブタスク追加", "${parent.logLabel()}に「$trimmed」", parent.attachmentGroupId())
             refreshTaskWidget(appContext)
-        }
-    }
-
-    fun addList(name: String) {
-        val trimmed = name.trim()
-        if (trimmed.isEmpty()) return
-        viewModelScope.launch {
-            taskListDao.insert(TaskList(name = trimmed))
-            logOperation("リスト追加", "「$trimmed」")
-        }
-    }
-
-    fun renameList(list: TaskList, newName: String) {
-        val trimmed = newName.trim()
-        if (trimmed.isEmpty()) return
-        viewModelScope.launch {
-            taskListDao.update(list.copy(name = trimmed))
-            logOperation("リスト名変更", "「${list.name}」→「$trimmed」")
-        }
-    }
-
-    fun deleteList(list: TaskList) {
-        viewModelScope.launch {
-            taskDao.clearListId(list.id)
-            taskListDao.delete(list)
-            if (_selectedListId.value == list.id) {
-                _selectedListId.value = null
-            }
-            logOperation("リスト削除", "「${list.name}」")
         }
     }
 
@@ -1637,15 +1582,9 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
         private const val MAX_LOG_ITEM_TEXT_LENGTH = 30
 
         /**
-         * [selectedListId]に渡すと「リスト未登録」(`listId == null`のタスクのみ)を表す特別な値。
-         * Roomの`TaskList.id`は`autoGenerate`で1から始まるため、負の値であれば実際のリストIDと
-         * 衝突しない。`null`は引き続き「すべて」を表す。
-         */
-        const val UNASSIGNED_LIST_ID = -1L
-
-        /**
          * [selectedTagId]に渡すと「タグなし」(タグが1つも付いていないタスクのみ)を表す特別な値。
-         * [UNASSIGNED_LIST_ID]と同じ考え方で、`null`は「すべて」を表す。
+         * Roomの`TaskTag.id`は`autoGenerate`で1から始まるため、負の値であれば実際のタグIDと
+         * 衝突しない。`null`は「すべて」を表す。
          */
         const val UNASSIGNED_TAG_ID = -1L
 
@@ -1664,7 +1603,7 @@ private fun vibrationSummary(onMs: Long, offMs: Long, durationMs: Long): String 
 /**
  * タスク一覧の表示フィルタ。複数選択時はOR条件(いずれか1つでも合致すれば表示)。
  * トップレベルのタスクにのみ適用し、判定結果に応じてサブタスクツリーごと表示/非表示を切り替える
- * (`selectedListId`/`showCompleted`と同じ考え方。サブタスク単体の合致では表示されない)。
+ * (`selectedTagId`/`showCompleted`と同じ考え方。サブタスク単体の合致では表示されない)。
  */
 enum class TaskDisplayFilter {
     /** URLが設定されている項目 */
@@ -1686,16 +1625,6 @@ fun TaskDisplayFilter.matches(task: Task, nowMillis: Long): Boolean = when (this
     TaskDisplayFilter.HAS_URL -> !task.url.isNullOrBlank()
     TaskDisplayFilter.DUE_TODAY_OR_OVERDUE -> task.isOverdue(nowMillis) || task.isDueToday(nowMillis)
     TaskDisplayFilter.NO_DUE -> !task.isDone && task.dueAt == null
-}
-
-/**
- * [task]がリストの絞り込み([listId]。`null`は「すべて」、[TaskViewModel.UNASSIGNED_LIST_ID]は
- * 「リスト未登録」)に合致するか。メイン画面の一覧とカレンダー表示の両方から共通で使う。
- */
-fun Task.matchesListFilter(listId: Long?): Boolean = when (listId) {
-    null -> true
-    TaskViewModel.UNASSIGNED_LIST_ID -> this.listId == null
-    else -> this.listId == listId
 }
 
 /** チェックリストのテンプレートの保存結果。 */

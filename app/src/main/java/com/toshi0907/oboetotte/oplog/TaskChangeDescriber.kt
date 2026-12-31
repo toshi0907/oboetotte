@@ -14,13 +14,12 @@ private const val MAX_TEXT_LENGTH = 30
 
 /**
  * タスク編集の操作ログ用に、[before]から[after]への変更内容を「項目: 変更前 → 変更後」の形式で
- * 列挙する。[listNames]/[patternNames]はリスト・バイブレーションパターンのIDから名前を引くための
+ * 列挙する。[patternNames]はバイブレーションパターンのIDから名前を引くための
  * もの(見つからない場合はIDを表示する)。[tagNames]も同様にタグのIDから名前を引くためのもの。変更が無い場合は空のリストを返す。
  */
 fun describeTaskChanges(
     before: Task,
     after: Task,
-    listNames: Map<Long, String>,
     patternNames: Map<Long, String>,
     tagNames: Map<Long, String> = emptyMap()
 ): List<String> {
@@ -40,7 +39,7 @@ fun describeTaskChanges(
             changes.add("$label: ${oldText ?: NONE_LABEL} → ${newText ?: NONE_LABEL}")
         }
     }
-    // 同名のリスト・パターンが複数ありうるため、名前ではなくIDで変更の有無を判定する
+    // 同名のパターンが複数ありうるため、名前ではなくIDで変更の有無を判定する
     // (名前が同じ場合はIDを併記して区別する)。
     fun addRef(label: String, oldId: Long?, newId: Long?, names: Map<Long, String>) {
         if (oldId == newId) return
@@ -53,7 +52,6 @@ fun describeTaskChanges(
         }
     }
     addText("タイトル", before.title, after.title)
-    addRef("リスト", before.listId, after.listId, listNames)
     addTags(before.tagIds, after.tagIds, tagNames, changes)
     add("期限", before.dueAt?.let(::formatDueAt), after.dueAt?.let(::formatDueAt))
     add("繰り返し", repeatRuleLabel(before), repeatRuleLabel(after))

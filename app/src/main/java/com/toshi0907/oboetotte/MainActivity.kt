@@ -152,7 +152,6 @@ import com.toshi0907.oboetotte.data.NotificationLog
 import com.toshi0907.oboetotte.data.SavedLocation
 import com.toshi0907.oboetotte.data.Task
 import com.toshi0907.oboetotte.data.TaskAttachment
-import com.toshi0907.oboetotte.data.TaskList
 import com.toshi0907.oboetotte.data.TaskTag
 import com.toshi0907.oboetotte.data.TaskTags
 import com.toshi0907.oboetotte.data.VibrationPattern
@@ -343,7 +342,6 @@ class MainActivity : ComponentActivity() {
                     val tasks by taskViewModel.tasks.collectAsState()
                     val allTasks by taskViewModel.allTasks.collectAsState()
                     val capturedPhotoRetry by taskViewModel.capturedPhotoRetry.collectAsState()
-                    val lists by taskViewModel.lists.collectAsState()
                     val savedLocations by taskViewModel.savedLocations.collectAsState()
                     val vibrationPatterns by taskViewModel.vibrationPatterns.collectAsState()
                     val attachments by taskViewModel.attachments.collectAsState()
@@ -381,7 +379,6 @@ class MainActivity : ComponentActivity() {
                     val holidayData by taskViewModel.holidayData.collectAsState()
                     val holidayRefreshing by taskViewModel.holidayRefreshing.collectAsState()
                     val calendarSyncState by taskViewModel.calendarSyncState.collectAsState()
-                    val selectedListId by taskViewModel.selectedListId.collectAsState()
                     val tags by taskViewModel.tags.collectAsState()
                     val checklistTemplates by taskViewModel.checklistTemplates.collectAsState()
                     val selectedTagId by taskViewModel.selectedTagId.collectAsState()
@@ -413,7 +410,7 @@ class MainActivity : ComponentActivity() {
                         // 後から古い詳細ダイアログが一覧の上に開かないようにする。
                         pendingOpenTaskId = null
                         openTaskRequest = null
-                        // 期限なしタスクの見直し通知のタップ: リスト・タグの絞り込みを解除し、
+                        // 期限なしタスクの見直し通知のタップ: タグの絞り込みを解除し、
                         // 表示フィルタを「期限なし」のみにした一覧を表示する。
                         taskViewModel.showOnlyNoDueTasks()
                         currentScreen = MainScreen.Tasks
@@ -556,9 +553,6 @@ class MainActivity : ComponentActivity() {
                                 MainScreen.Tasks -> TaskScreen(
                                     tasks = tasks,
                                     allTasks = allTasks,
-                                    lists = lists,
-                                    selectedListId = selectedListId,
-                                    onSelectList = taskViewModel::selectList,
                                     selectedTagId = selectedTagId,
                                     onSelectTag = taskViewModel::selectTag,
                                     showCompleted = showCompleted,
@@ -605,10 +599,6 @@ class MainActivity : ComponentActivity() {
                                     modifier = Modifier.padding(innerPadding)
                                 )
                                 MainScreen.Settings -> SettingsScreen(
-                                    lists = lists,
-                                    onAddList = taskViewModel::addList,
-                                    onRenameList = taskViewModel::renameList,
-                                    onDeleteList = taskViewModel::deleteList,
                                     tags = tags,
                                     onAddTag = taskViewModel::addTag,
                                     onRenameTag = taskViewModel::renameTag,
@@ -1000,9 +990,6 @@ fun normalizeUrl(input: String): String? {
 fun TaskScreen(
     tasks: List<Task>,
     allTasks: List<Task>,
-    lists: List<TaskList>,
-    selectedListId: Long?,
-    onSelectList: (Long?) -> Unit,
     selectedTagId: Long? = null,
     onSelectTag: (Long?) -> Unit = {},
     showCompleted: Boolean,
@@ -1063,7 +1050,7 @@ fun TaskScreen(
     }
     // 一覧表示とカレンダー表示の切り替え(ドロワーの「表示」セクションで切り替える)。
     var showCalendar by rememberSaveable { mutableStateOf(false) }
-    // リスト選択・表示フィルタ・表示切り替え・設定への遷移は、左上の☰ボタンで開くドロワーにまとめる。
+    // タグ選択・表示フィルタ・表示切り替え・設定への遷移は、左上の☰ボタンで開くドロワーにまとめる。
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val drawerScope = rememberCoroutineScope()
     val closeDrawer: () -> Unit = { drawerScope.launch { drawerState.close() } }
@@ -1088,12 +1075,6 @@ fun TaskScreen(
         modifier = Modifier.fillMaxSize(),
         drawerContent = {
             TaskScreenDrawer(
-                lists = lists,
-                selectedListId = selectedListId,
-                onSelectList = {
-                    onSelectList(it)
-                    closeDrawer()
-                },
                 tags = LocalTaskTags.current,
                 selectedTagId = selectedTagId,
                 onSelectTag = {
@@ -1120,8 +1101,6 @@ fun TaskScreen(
                     .padding(16.dp)
             ) {
                 TaskScreenHeader(
-                    lists = lists,
-                    selectedListId = selectedListId,
                     tags = LocalTaskTags.current,
                     selectedTagId = selectedTagId,
                     activeDisplayFilters = activeDisplayFilters,
@@ -1208,7 +1187,6 @@ fun TaskScreen(
                 if (showCalendar) {
                     TaskCalendar(
                         tasks = allTasks,
-                        selectedListId = selectedListId,
                         selectedTagId = selectedTagId,
                         nowMillis = nowMillis,
                         onViewTask = { viewingTask = it },
@@ -1239,7 +1217,7 @@ fun TaskScreen(
                     }
                 }
 
-                // 表示フィルタはトップレベルのタスクにのみ適用する(selectedListId/showCompletedと同じ考え方)。
+                // 表示フィルタはトップレベルのタスクにのみ適用する(selectedTagId/showCompletedと同じ考え方)。
                 // 合致したトップレベルタスクは、そのサブタスクツリーごとそのまま表示する。
                 val displayedTasks = if (activeDisplayFilters.isEmpty()) {
                     tasks
@@ -1305,7 +1283,6 @@ fun TaskScreen(
             TaskDetailDialog(
                 task = task,
                 allTasks = allTasks,
-                lists = lists,
                 savedLocations = savedLocations,
                 vibrationPatterns = vibrationPatterns,
                 allAttachments = allAttachments,
@@ -1329,7 +1306,6 @@ fun TaskScreen(
         EditTaskDialog(
             task = allTasks.find { it.id == task.id } ?: task,
             allTasks = allTasks,
-            lists = lists,
             savedLocations = savedLocations,
             vibrationPatterns = vibrationPatterns,
             allAttachments = allAttachments,
@@ -1440,28 +1416,20 @@ internal val TaskDisplayFilter.label: String
 
 /**
  * [TaskScreen]上部のヘッダー。☰ボタン(ドロワーを開く)と、ドロワーに隠れている絞り込み状態
- * (選択中のリスト名・有効な表示フィルタ)を表示する。
+ * (選択中のタグ名・有効な表示フィルタ)を表示する。
  */
 @Composable
 private fun TaskScreenHeader(
-    lists: List<TaskList>,
-    selectedListId: Long?,
     tags: List<TaskTag>,
     selectedTagId: Long?,
     activeDisplayFilters: Set<TaskDisplayFilter>,
     showCalendar: Boolean,
     onOpenDrawer: () -> Unit
 ) {
-    val selectedListName = when (selectedListId) {
-        null -> "すべて"
-        TaskViewModel.UNASSIGNED_LIST_ID -> "リスト未登録"
-        else -> lists.find { it.id == selectedListId }?.name ?: "すべて"
-    }
-    // タグで絞り込み中の場合のみ、リスト名の下に表示する(「すべて」の場合は出さない)。
     val selectedTagName = when (selectedTagId) {
-        null -> null
+        null -> "すべて"
         TaskViewModel.UNASSIGNED_TAG_ID -> "タグなし"
-        else -> tags.find { it.id == selectedTagId }?.name
+        else -> tags.find { it.id == selectedTagId }?.name ?: "すべて"
     }
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -1479,20 +1447,11 @@ private fun TaskScreenHeader(
                 .padding(start = 4.dp)
         ) {
             Text(
-                text = selectedListName,
+                text = selectedTagName,
                 style = MaterialTheme.typography.titleLarge,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            if (selectedTagName != null) {
-                Text(
-                    text = "🏷 $selectedTagName",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
             // 表示フィルタはカレンダー表示には適用しないため、カレンダー表示中は出さない。
             if (!showCalendar && activeDisplayFilters.isNotEmpty()) {
                 Text(
@@ -1517,14 +1476,11 @@ private fun TaskScreenHeader(
 }
 
 /**
- * [TaskScreen]の☰ボタンで開くドロワーの中身。リスト選択(単一選択)・タグ選択(単一選択)・表示フィルタ(複数選択)・
+ * [TaskScreen]の☰ボタンで開くドロワーの中身。タグ選択(単一選択)・表示フィルタ(複数選択)・
  * 表示切り替え(完了済みの表示/カレンダー表示)・設定画面への遷移をまとめる。
  */
 @Composable
 private fun TaskScreenDrawer(
-    lists: List<TaskList>,
-    selectedListId: Long?,
-    onSelectList: (Long?) -> Unit,
     tags: List<TaskTag>,
     selectedTagId: Long?,
     onSelectTag: (Long?) -> Unit,
@@ -1548,17 +1504,6 @@ private fun TaskScreenDrawer(
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
             )
 
-            DrawerSectionLabel("リスト")
-            DrawerRadioRow("すべて", selectedListId == null) { onSelectList(null) }
-            DrawerRadioRow("リスト未登録", selectedListId == TaskViewModel.UNASSIGNED_LIST_ID) {
-                onSelectList(TaskViewModel.UNASSIGNED_LIST_ID)
-            }
-            lists.forEach { list ->
-                DrawerRadioRow(list.name, selectedListId == list.id) { onSelectList(list.id) }
-            }
-
-            // タグの絞り込み(単一選択)。リストの絞り込みとはAND条件で併用する。
-            HorizontalDivider(modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
             DrawerSectionLabel("タグ")
             DrawerRadioRow("すべて", selectedTagId == null) { onSelectTag(null) }
             DrawerRadioRow("タグなし", selectedTagId == TaskViewModel.UNASSIGNED_TAG_ID) {
@@ -1844,7 +1789,7 @@ private fun LinkifiedMemoText(memo: String) {
 
 /**
  * タスク行タップで最初に開く読み取り専用の確認ダイアログ。[EditTaskDialog]と同じ項目
- * (タイトル・リスト・期限・繰り返し・位置情報・URL・メモ・添付ファイル・サブタスク一覧)を
+ * (タイトル・タグ・期限・繰り返し・位置情報・URL・メモ・添付ファイル・サブタスク一覧)を
  * すべて表示するが、値を書き換える操作は上部の「編集」ボタンから[EditTaskDialog]を開いた
  * 先でのみ行う(添付ファイルの追加・削除、サブタスクの追加もここには置かない)。チェックボックスに
  * よる完了/未完了の切り替えと添付ファイルを開く操作は、一覧行と同様にここでも直接行える。
@@ -1858,7 +1803,6 @@ private fun LinkifiedMemoText(memo: String) {
 fun TaskDetailDialog(
     task: Task,
     allTasks: List<Task>,
-    lists: List<TaskList> = emptyList(),
     savedLocations: List<SavedLocation> = emptyList(),
     vibrationPatterns: List<VibrationPattern> = emptyList(),
     allAttachments: List<TaskAttachment> = emptyList(),
@@ -1898,7 +1842,6 @@ fun TaskDetailDialog(
     val taskGroupId = current.attachmentGroupId()
     val taskOperationLogs by remember(taskGroupId) { operationLogsForTaskGroup(taskGroupId) }
         .collectAsState(initial = emptyList())
-    val listName = lists.find { it.id == current.listId }?.name
     val tagIdSet = TaskTags.parse(current.tagIds).toSet()
     val tagNames = LocalTaskTags.current.filter { it.id in tagIdSet }.map { it.name }
 
@@ -1934,9 +1877,6 @@ fun TaskDetailDialog(
                         style = MaterialTheme.typography.titleMedium,
                         textDecoration = if (current.isDone) TextDecoration.LineThrough else null
                     )
-                }
-                if (listName != null) {
-                    Text(text = "リスト: $listName", style = MaterialTheme.typography.bodyMedium)
                 }
                 if (tagNames.isNotEmpty()) {
                     Text(text = "タグ: ${tagNames.joinToString("、")}", style = MaterialTheme.typography.bodyMedium)
@@ -2123,7 +2063,6 @@ fun TaskDetailDialog(
         EditTaskDialog(
             task = current,
             allTasks = allTasks,
-            lists = lists,
             savedLocations = savedLocations,
             vibrationPatterns = vibrationPatterns,
             allAttachments = allAttachments,
@@ -2144,7 +2083,6 @@ fun TaskDetailDialog(
         TaskDetailDialog(
             task = nested,
             allTasks = allTasks,
-            lists = lists,
             savedLocations = savedLocations,
             vibrationPatterns = vibrationPatterns,
             allAttachments = allAttachments,
@@ -2167,16 +2105,12 @@ fun TaskDetailDialog(
  * メイン画面(タスク一覧)を置き換える形で表示する設定用の全画面。ナビゲーション用のライブラリは
  * 導入せず、[MainActivity]側の`currentScreen`状態で[TaskScreen]とどちらを描画するか切り替える
  * だけのシンプルな構成。[BackHandler]でシステムの「戻る」操作もタスク一覧への復帰として扱う。
- * リスト編集・場所編集・テスト通知・位置情報デバッグなど、以前メイン画面のチップに散らばっていた
+ * タグ編集・場所編集・テスト通知・位置情報デバッグなど、以前メイン画面のチップに散らばっていた
  * 補助的な操作をここに集約している。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
-    lists: List<TaskList>,
-    onAddList: (String) -> Unit,
-    onRenameList: (TaskList, String) -> Unit,
-    onDeleteList: (TaskList) -> Unit,
     tags: List<TaskTag> = emptyList(),
     onAddTag: (String) -> Unit = {},
     onRenameTag: (TaskTag, String) -> Unit = { _, _ -> },
@@ -2264,7 +2198,6 @@ fun SettingsScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var showManageLists by remember { mutableStateOf(false) }
     var showManageTags by remember { mutableStateOf(false) }
     var showManageChecklistTemplates by remember { mutableStateOf(false) }
     var showManageLocations by remember { mutableStateOf(false) }
@@ -2335,15 +2268,6 @@ fun SettingsScreen(
             }
             TextButton(onClick = onCheckForUpdate) {
                 Text("更新を確認")
-            }
-
-            Text(
-                text = "リスト",
-                style = MaterialTheme.typography.titleSmall,
-                modifier = Modifier.padding(top = 8.dp)
-            )
-            TextButton(onClick = { showManageLists = true }) {
-                Text("リストを編集")
             }
 
             Text(
@@ -2811,16 +2735,6 @@ fun SettingsScreen(
         }
     }
 
-    if (showManageLists) {
-        ManageListsDialog(
-            lists = lists,
-            onAddList = onAddList,
-            onRenameList = onRenameList,
-            onDeleteList = onDeleteList,
-            onDismiss = { showManageLists = false }
-        )
-    }
-
     if (showManageTags) {
         ManageTagsDialog(
             tags = tags,
@@ -3174,27 +3088,6 @@ fun NotificationLogDialog(
                 Text("閉じる")
             }
         }
-    )
-}
-
-@Composable
-fun ManageListsDialog(
-    lists: List<TaskList>,
-    onAddList: (String) -> Unit,
-    onRenameList: (TaskList, String) -> Unit,
-    onDeleteList: (TaskList) -> Unit,
-    onDismiss: () -> Unit
-) {
-    ManageNamedItemsDialog(
-        title = "リストを編集",
-        newNameLabel = "新しいリスト名",
-        items = lists,
-        idOf = { it.id },
-        nameOf = { it.name },
-        onAdd = onAddList,
-        onRename = onRenameList,
-        onDelete = onDeleteList,
-        onDismiss = onDismiss
     )
 }
 
@@ -3568,7 +3461,7 @@ private fun SaveChecklistTemplateDialog(
 }
 
 /**
- * 名前を持つ項目(リスト・タグ)の追加・名前変更(名前のタップで編集)・削除を行う共通ダイアログ。
+ * 名前を持つ項目(タグ)の追加・名前変更(名前のタップで編集)・削除を行う共通ダイアログ。
  * [itemAction]には、名前と「削除」の間に置く項目固有の操作(タグの色等)を渡す。
  */
 @Composable
@@ -4185,7 +4078,6 @@ private fun EditTaskSectionTitle(text: String) {
 fun EditTaskDialog(
     task: Task,
     allTasks: List<Task>,
-    lists: List<TaskList> = emptyList(),
     savedLocations: List<SavedLocation> = emptyList(),
     vibrationPatterns: List<VibrationPattern> = emptyList(),
     allAttachments: List<TaskAttachment> = emptyList(),
@@ -4207,7 +4099,6 @@ fun EditTaskDialog(
     ) { uris -> uris.forEach { onAddAttachment(task, it) } }
     var showAttachmentSourceDialog by remember { mutableStateOf(false) }
     var title by remember(task.id) { mutableStateOf(task.title) }
-    var listId by remember(task.id) { mutableStateOf(task.listId) }
     val tags = LocalTaskTags.current
     var selectedTagIds by remember(task.id) { mutableStateOf(TaskTags.parse(task.tagIds).toSet()) }
     var url by remember(task.id) { mutableStateOf(task.url ?: "") }
@@ -4308,26 +4199,6 @@ fun EditTaskDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                EditTaskSectionTitle("リスト")
-                LazyRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    item {
-                        FilterChip(
-                            selected = listId == null,
-                            onClick = { listId = null },
-                            label = { Text("なし") }
-                        )
-                    }
-                    items(lists, key = { it.id }) { list ->
-                        FilterChip(
-                            selected = listId == list.id,
-                            onClick = { listId = list.id },
-                            label = { Text(list.name) }
-                        )
-                    }
-                }
                 EditTaskSectionTitle("タグ")
                 if (tags.isEmpty()) {
                     Text(
@@ -5094,7 +4965,6 @@ fun EditTaskDialog(
                         task,
                         TaskEdits(
                             title = title,
-                            listId = listId,
                             tagIds = TaskTags.format(selectedTagIds),
                             dueAt = customAligned?.first ?: dueAt,
                             repeatRule = repeatRule,
@@ -5237,7 +5107,6 @@ fun EditTaskDialog(
         EditTaskDialog(
             task = nested,
             allTasks = allTasks,
-            lists = lists,
             savedLocations = savedLocations,
             vibrationPatterns = vibrationPatterns,
             allAttachments = allAttachments,
@@ -5694,9 +5563,6 @@ fun TaskScreenPreview() {
         TaskScreen(
             tasks = previewTasks,
             allTasks = previewTasks,
-            lists = listOf(TaskList(id = 1, name = "買い物")),
-            selectedListId = null,
-            onSelectList = {},
             showCompleted = true,
             onSetShowCompleted = {},
             activeDisplayFilters = emptySet(),
