@@ -24,7 +24,6 @@ import androidx.lifecycle.lifecycleScope
 import com.toshi0907.oboetotte.TaskDisplayFilter
 import com.toshi0907.oboetotte.label
 import com.toshi0907.oboetotte.data.AppDatabase
-import com.toshi0907.oboetotte.data.TaskList
 import com.toshi0907.oboetotte.data.TaskTag
 import com.toshi0907.oboetotte.oplog.OperationLogSource
 import com.toshi0907.oboetotte.oplog.OperationLogger
@@ -34,8 +33,8 @@ import kotlinx.coroutines.launch
 
 /**
  * ホーム画面にウィジェットを追加する際にシステムから起動される設定画面
- * (`task_widget_info.xml`の`android:configure`で指定)。[WidgetBackground]・表示するリスト
- * ([TaskWidget.LIST_FILTER_KEY])・表示フィルタ([TaskWidget.DISPLAY_FILTER_KEY])を
+ * (`task_widget_info.xml`の`android:configure`で指定)。[WidgetBackground]・表示するタグ
+ * ([TaskWidget.TAG_FILTER_KEY])・表示フィルタ([TaskWidget.DISPLAY_FILTER_KEY])を
  * ウィジェットインスタンスごとに選択させ、確定すると
  * [androidx.glance.state.PreferencesGlanceStateDefinition]経由でこのウィジェットIDに紐づく
  * 設定として保存し、即座に再描画してからRESULT_OKで終了する。何も選ばず閉じた場合は
@@ -60,15 +59,12 @@ class TaskWidgetConfigureActivity : ComponentActivity() {
         setContent {
             OboetotteTheme {
                 var selectedBackground by remember { mutableStateOf(WidgetBackground.DEFAULT) }
-                var selectedListFilter by remember { mutableStateOf(TaskWidget.ALL_LISTS_VALUE) }
                 var selectedDisplayFilters by remember { mutableStateOf<Set<TaskDisplayFilter>>(emptySet()) }
-                var lists by remember { mutableStateOf<List<TaskList>>(emptyList()) }
                 var selectedTagFilter by remember { mutableStateOf(TaskWidget.ALL_TAGS_VALUE) }
                 var tags by remember { mutableStateOf<List<TaskTag>>(emptyList()) }
 
                 LaunchedEffect(Unit) {
                     val db = AppDatabase.getInstance(this@TaskWidgetConfigureActivity)
-                    lists = db.taskListDao().getAll().first()
                     tags = db.taskTagDao().getAll().first()
                 }
 
@@ -84,27 +80,6 @@ class TaskWidgetConfigureActivity : ComponentActivity() {
                                         selected = selectedBackground == option,
                                         onClick = { selectedBackground = option },
                                         label = { Text(option.label) }
-                                    )
-                                }
-                            }
-                            Text("表示するリスト")
-                            Column {
-                                FilterChip(
-                                    selected = selectedListFilter == TaskWidget.ALL_LISTS_VALUE,
-                                    onClick = { selectedListFilter = TaskWidget.ALL_LISTS_VALUE },
-                                    label = { Text("すべて") }
-                                )
-                                FilterChip(
-                                    selected = selectedListFilter == TaskWidget.UNASSIGNED_LIST_VALUE,
-                                    onClick = { selectedListFilter = TaskWidget.UNASSIGNED_LIST_VALUE },
-                                    label = { Text("リスト未登録") }
-                                )
-                                lists.forEach { list ->
-                                    val value = list.id.toString()
-                                    FilterChip(
-                                        selected = selectedListFilter == value,
-                                        onClick = { selectedListFilter = value },
-                                        label = { Text(list.name) }
                                     )
                                 }
                             }
@@ -154,10 +129,8 @@ class TaskWidgetConfigureActivity : ComponentActivity() {
                             onClick = {
                                 confirmAndFinish(
                                     selectedBackground,
-                                    selectedListFilter,
                                     selectedTagFilter,
                                     selectedDisplayFilters,
-                                    lists,
                                     tags
                                 )
                             }
@@ -175,12 +148,6 @@ class TaskWidgetConfigureActivity : ComponentActivity() {
         }
     }
 
-    private fun listFilterLabel(listFilter: String, lists: List<TaskList>): String = when (listFilter) {
-        TaskWidget.ALL_LISTS_VALUE -> "すべて"
-        TaskWidget.UNASSIGNED_LIST_VALUE -> "リスト未登録"
-        else -> lists.find { it.id.toString() == listFilter }?.name ?: listFilter
-    }
-
     private fun tagFilterLabel(tagFilter: String, tags: List<TaskTag>): String = when (tagFilter) {
         TaskWidget.ALL_TAGS_VALUE -> "すべて"
         TaskWidget.UNASSIGNED_TAG_VALUE -> "タグなし"
@@ -189,17 +156,14 @@ class TaskWidgetConfigureActivity : ComponentActivity() {
 
     private fun confirmAndFinish(
         background: WidgetBackground,
-        listFilter: String,
         tagFilter: String,
         displayFilters: Set<TaskDisplayFilter>,
-        lists: List<TaskList>,
         tags: List<TaskTag>
     ) {
         lifecycleScope.launch {
             val glanceId = GlanceAppWidgetManager(this@TaskWidgetConfigureActivity).getGlanceIdBy(appWidgetId)
             updateAppWidgetState(this@TaskWidgetConfigureActivity, glanceId) { prefs ->
                 prefs[TaskWidget.BACKGROUND_KEY] = background.name
-                prefs[TaskWidget.LIST_FILTER_KEY] = listFilter
                 prefs[TaskWidget.TAG_FILTER_KEY] = tagFilter
                 prefs[TaskWidget.DISPLAY_FILTER_KEY] = displayFilters.map { it.name }.toSet()
             }
@@ -208,7 +172,7 @@ class TaskWidgetConfigureActivity : ComponentActivity() {
                 this@TaskWidgetConfigureActivity,
                 OperationLogSource.WIDGET,
                 "ウィジェット設定",
-                "ウィジェット追加(背景: ${background.label}、リスト: ${listFilterLabel(listFilter, lists)}、" +
+                "ウィジェット追加(背景: ${background.label}、" +
                     "タグ: ${tagFilterLabel(tagFilter, tags)}、表示フィルタ: " +
                     displayFilters.joinToString("・") { it.label }.ifEmpty { "なし" } + ")"
             )

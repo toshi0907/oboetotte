@@ -165,14 +165,13 @@ private val CellDateTextStyle = CellEntryTextStyle.copy(fontSize = 11.sp, lineHe
 
 /**
  * メイン画面のカレンダー表示。[tasks]には全タスクを渡し、表示対象(未完了・期限ありの親タスクで
- * [selectedListId]のリスト絞り込み・[selectedTagId]のタグ絞り込みに合致するもの)はここで絞り込む。日付をタップすると、その日の
+ * [selectedTagId]のタグ絞り込みに合致するもの)はここで絞り込む。日付をタップすると、その日の
  * タスク一覧をボトムシートで表示し、各行のタップで[onViewTask](確認ダイアログ)を呼ぶ。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TaskCalendar(
     tasks: List<Task>,
-    selectedListId: Long?,
     selectedTagId: Long? = null,
     nowMillis: Long,
     onViewTask: (Task) -> Unit,
@@ -193,10 +192,10 @@ fun TaskCalendar(
     val gridStart = firstOfMonth.minusDays(leadingDays.toLong())
     val gridEnd = gridStart.plusDays(weekCount * 7L - 1)
 
-    val candidates = remember(tasks, selectedListId, selectedTagId) {
+    val candidates = remember(tasks, selectedTagId) {
         tasks.filter {
             it.parentTaskId == null && !it.isDone && it.dueAt != null &&
-                it.matchesListFilter(selectedListId) && it.matchesTagFilter(selectedTagId)
+                it.matchesTagFilter(selectedTagId)
         }
     }
     val entriesByDate = remember(candidates, gridStart, gridEnd, today, holidays, hideProjected) {

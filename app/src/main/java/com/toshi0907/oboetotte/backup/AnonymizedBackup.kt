@@ -50,7 +50,6 @@ object AnonymizedBackup {
 
     private suspend fun buildJson(context: Context): JSONObject {
         val db = AppDatabase.getInstance(context)
-        val lists = db.taskListDao().getAll().first()
         val tasks = db.taskDao().getAll().first()
         // 通常バックアップと同じく、タグはタスクより後に読む(定義の無いタグへの参照を入れないため)。
         val tags = db.taskTagDao().getAll().first()
@@ -68,7 +67,6 @@ object AnonymizedBackup {
             put("version", BackupManager.FORMAT_VERSION)
             put(KEY_ANONYMIZED, true)
             put("exportedAt", System.currentTimeMillis())
-            put("lists", JSONArray(lists.map { JSONObject().put("id", it.id).put("name", textInfo(it.name)) }))
             put(
                 "tags",
                 JSONArray(
@@ -87,7 +85,6 @@ object AnonymizedBackup {
                             put("title", textInfo(task.title))
                             put("isDone", task.isDone)
                             put("dueAt", task.dueAt ?: JSONObject.NULL)
-                            put("listId", task.listId ?: JSONObject.NULL)
                             put("parentTaskId", task.parentTaskId ?: JSONObject.NULL)
                             // 文字列のカテゴリ値・日付は、インポートしたバックアップ経由で任意の文字列が
                             // 入りうるため、既知の値・正規化した形式のみ残す(それ以外は不明扱い)。

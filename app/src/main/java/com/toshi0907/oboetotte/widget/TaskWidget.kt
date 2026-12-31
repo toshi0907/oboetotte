@@ -92,7 +92,7 @@ import kotlinx.coroutines.withContext
  * ([RefreshTaskWidgetAction]。[LINK_LABEL]と同じくクリックアクション付きの`Text`として実装)を
  * 表示する(原因調査・手動復旧用。Issue #111)。
  *
- * 背景色([WidgetBackground])・表示するリスト([LIST_FILTER_KEY])・表示フィルタ
+ * 背景色([WidgetBackground])・表示するタグ([TAG_FILTER_KEY])・表示フィルタ
  * ([DISPLAY_FILTER_KEY])は[TaskWidgetConfigureActivity]でウィジェットごとに選択でき、
  * [PreferencesGlanceStateDefinition]によりウィジェットインスタンス単位で永続化される
  * (`stateDefinition`を指定すると、Glanceが[GlanceId]ごとに`Preferences`のDataStoreを
@@ -120,22 +120,16 @@ class TaskWidget : GlanceAppWidget() {
                 textDecoration = TextDecoration.Underline
             )
 
-            val listFilter = prefs[LIST_FILTER_KEY]
-            val listFilteredTasks = when (listFilter) {
-                null, ALL_LISTS_VALUE -> tasks
-                UNASSIGNED_LIST_VALUE -> tasks.filter { it.listId == null }
-                else -> tasks.filter { it.listId == listFilter.toLongOrNull() }
-            }
-            // タグの絞り込み(リストの絞り込みとAND)。判定はメイン画面と共通のmatchesTagFilterを使う。
+            // タグの絞り込み。判定はメイン画面と共通のmatchesTagFilterを使う。
             val tagFilteredTasks = when (val tagFilter = prefs[TAG_FILTER_KEY]) {
-                null, ALL_TAGS_VALUE -> listFilteredTasks
-                UNASSIGNED_TAG_VALUE -> listFilteredTasks.filter { it.matchesTagFilter(TaskViewModel.UNASSIGNED_TAG_ID) }
+                null, ALL_TAGS_VALUE -> tasks
+                UNASSIGNED_TAG_VALUE -> tasks.filter { it.matchesTagFilter(TaskViewModel.UNASSIGNED_TAG_ID) }
                 // 選んだタグが削除された・インポートで置き換わった場合や解釈できない値(破損等)は、
                 // ずっと空のままにならないよう「すべて」として扱う(メイン画面の絞り込み解除と同じ考え方)。
                 else -> tagFilter.toLongOrNull()
                     ?.takeIf { id -> tags.any { it.id == id } }
-                    ?.let { id -> listFilteredTasks.filter { it.matchesTagFilter(id) } }
-                    ?: listFilteredTasks
+                    ?.let { id -> tasks.filter { it.matchesTagFilter(id) } }
+                    ?: tasks
             }
 
             val activeDisplayFilters = (prefs[DISPLAY_FILTER_KEY] ?: emptySet())
@@ -259,19 +253,6 @@ class TaskWidget : GlanceAppWidget() {
     companion object {
         /** [WidgetBackground.name]を文字列として保存するPreferencesキー。 */
         val BACKGROUND_KEY = stringPreferencesKey("background")
-
-        /**
-         * 表示するリストの絞り込みを保存するPreferencesキー。値は[ALL_LISTS_VALUE]・
-         * [UNASSIGNED_LIST_VALUE]、またはタスクの`listId`を文字列化したものを取る。
-         * キー未設定(`null`)は[ALL_LISTS_VALUE]と同じ扱い(すべて表示)。
-         */
-        val LIST_FILTER_KEY = stringPreferencesKey("list_filter")
-
-        /** [LIST_FILTER_KEY]で「すべて」(リスト横断)を表す値。 */
-        const val ALL_LISTS_VALUE = "ALL"
-
-        /** [LIST_FILTER_KEY]で「リスト未登録」(`listId == null`のタスクのみ)を表す値。 */
-        const val UNASSIGNED_LIST_VALUE = "UNASSIGNED"
 
         /**
          * 表示するタグの絞り込みを保存するPreferencesキー。値は[ALL_TAGS_VALUE]・[UNASSIGNED_TAG_VALUE]、

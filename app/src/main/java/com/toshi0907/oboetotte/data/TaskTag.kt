@@ -4,7 +4,7 @@ import androidx.room.Entity
 import androidx.room.PrimaryKey
 
 /**
- * 「誰に関するタスクか」を表すタグ(Issue #163)。リストとは独立しており、1つのタスクに複数付与できる。
+ * 「誰に関するタスクか」を表すタグ(Issue #163)。1つのタスクに複数付与できる。
  * タスク側は[Task.tagIds]にタグIDをカンマ区切りで保持する(詳細はdocs/architecture/task-tags.md)。
  */
 @Entity(tableName = "task_tags")

@@ -81,9 +81,6 @@ interface TaskDao {
     @Query("UPDATE tasks SET tagIds = :tagIds WHERE id = :taskId")
     suspend fun setTagIds(taskId: Long, tagIds: String?)
 
-    @Query("UPDATE tasks SET listId = NULL WHERE listId = :listId")
-    suspend fun clearListId(listId: Long)
-
     @Query("UPDATE tasks SET vibrationPatternId = NULL WHERE vibrationPatternId = :patternId")
     suspend fun clearVibrationPatternId(patternId: Long)
 

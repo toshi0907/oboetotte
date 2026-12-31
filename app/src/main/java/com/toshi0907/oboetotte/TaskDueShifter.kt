@@ -75,7 +75,6 @@ object TaskDueShifter {
         val changes = describeTaskChanges(
             before = current,
             after = updated,
-            listNames = emptyMap(),
             patternNames = emptyMap()
         )
         OperationLogger.logAsync(
