@@ -5,8 +5,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.widget.RemoteViews
 import android.widget.Toast
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.longPreferencesKey
@@ -17,6 +22,7 @@ import androidx.glance.GlanceModifier
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionParametersOf
 import androidx.glance.action.clickable
+import androidx.glance.appwidget.AndroidRemoteViews
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.action.ActionCallback
@@ -39,11 +45,14 @@ import androidx.glance.text.TextDecoration
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import com.toshi0907.oboetotte.MainActivity
+import com.toshi0907.oboetotte.R
 import com.toshi0907.oboetotte.TaskDisplayFilter
 import com.toshi0907.oboetotte.TaskViewModel
 import com.toshi0907.oboetotte.data.AppDatabase
 import com.toshi0907.oboetotte.data.Task
+import com.toshi0907.oboetotte.data.TagColors
 import com.toshi0907.oboetotte.data.TaskTag
+import com.toshi0907.oboetotte.data.TaskTags
 import com.toshi0907.oboetotte.data.titleWithTags
 import com.toshi0907.oboetotte.formatDueAt
 import com.toshi0907.oboetotte.isDueToday
@@ -179,11 +188,24 @@ class TaskWidget : GlanceAppWidget() {
                                     // タップでアプリを開き、そのタスクの詳細ダイアログを表示する。
                                     .clickable(actionStartActivity(MainActivity.openTaskIntent(context, task.id)))
                             ) {
-                                Text(
-                                    text = task.titleWithTags(tags),
-                                    style = textStyle,
-                                    modifier = GlanceModifier.fillMaxWidth()
-                                )
+                                if (TaskTags.attachedTags(task.tagIds, tags).any { TagColors.normalize(it.color) != null }) {
+                                    AndroidRemoteViews(
+                                        remoteViews = taskTitleRemoteViews(
+                                            context = context,
+                                            task = task,
+                                            tags = tags,
+                                            textColor = textStyle.color.getColor(context).toArgb(),
+                                            darkPalette = useDarkPalette(background, isDarkTheme)
+                                        ),
+                                        modifier = GlanceModifier.fillMaxWidth()
+                                    )
+                                } else {
+                                    Text(
+                                        text = task.titleWithTags(tags),
+                                        style = textStyle,
+                                        modifier = GlanceModifier.fillMaxWidth()
+                                    )
+                                }
                                 val url = task.url?.takeIf { it.isNotBlank() }
                                 val dueAt = task.dueAt
                                 if (dueAt != null) {
@@ -293,8 +315,10 @@ class TaskWidget : GlanceAppWidget() {
  */
 private fun Task.widgetItemId(nowMillis: Long, tags: List<TaskTag>): Long {
     // タイトルはタグ名を付けた表示上の文字列でハッシュを取り、タグの付け替え・タグ名の変更も反映させる。
-    val contentHash = ((titleWithTags(tags).hashCode() * 31 + (dueAt?.hashCode() ?: 0)) * 31 + (url?.hashCode() ?: 0)) * 31 +
-        (isOverdue(nowMillis).hashCode() * 31 + isDueToday(nowMillis).hashCode())
+    // タグの色も含め、色だけを変更した場合も再描画されるようにする。
+    val tagColorsHash = TaskTags.attachedTags(tagIds, tags).map { it.color }.hashCode()
+    val contentHash = (((titleWithTags(tags).hashCode() * 31 + (dueAt?.hashCode() ?: 0)) * 31 + (url?.hashCode() ?: 0)) * 31 +
+        (isOverdue(nowMillis).hashCode() * 31 + isDueToday(nowMillis).hashCode())) * 31 + tagColorsHash
     return (id shl 32) or (contentHash.toLong() and 0xFFFFFFFFL)
 }
 
@@ -317,6 +341,32 @@ private fun formatLastUpdatedAt(millis: Long): String {
 
 /** [OpenTaskUrlAction]に開くURLを渡すための[ActionParameters.Key]。 */
 private val URL_PARAM_KEY = ActionParameters.Key<String>("task_url")
+
+/**
+ * 先頭のタグ名にタグの色を付けたタスク名の[RemoteViews]。Glanceの`Text`は1つのテキスト内で色を
+ * 分けられず、`Row`で並べると長いタイトルの折り返しが崩れるため、[ForegroundColorSpan]を使う。
+ */
+private fun taskTitleRemoteViews(
+    context: Context,
+    task: Task,
+    tags: List<TaskTag>,
+    textColor: Int,
+    darkPalette: Boolean
+): RemoteViews {
+    val text = SpannableStringBuilder()
+    TaskTags.attachedTags(task.tagIds, tags).forEach { tag ->
+        val start = text.length
+        text.append(TaskTags.label(tag))
+        TagColors.resolve(tag.color, darkPalette)?.let { color ->
+            text.setSpan(ForegroundColorSpan(color), start, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+    }
+    text.append(" ").append(task.title)
+    return RemoteViews(context.packageName, R.layout.widget_task_title).apply {
+        setTextViewText(R.id.widget_task_title, text)
+        setTextColor(R.id.widget_task_title, textColor)
+    }
+}
 
 /** タスクにURLがある場合、URL文字列の代わりに表示するラベル。 */
 private const val LINK_LABEL = "リンク"
