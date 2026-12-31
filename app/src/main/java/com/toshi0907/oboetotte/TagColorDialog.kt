@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
@@ -34,6 +35,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.toshi0907.oboetotte.data.TagColorPreset
 import com.toshi0907.oboetotte.data.TagColors
@@ -153,6 +155,8 @@ fun TagColorDialog(tag: TaskTag, onSave: (String?) -> Unit, onDismiss: () -> Uni
                         label = { Text("カラーコード(16進数6桁)") },
                         prefix = { Text("#") },
                         isError = customColor == null,
+                        // 日本語入力のかな入力のままだと英数字を入力できないため、半角英数のキーボードにする。
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
