@@ -47,7 +47,7 @@ object ReminderScheduler {
 
     /**
      * [task]の状態に応じてアラームを立て直す/キャンセルする。`updateTask`・`toggleDone`・
-     * `addTask`・`addSubtask`・[com.toshi0907.oboetotte.notification.BootReceiver]など、
+     * `addTask`・[com.toshi0907.oboetotte.notification.BootReceiver]など、
      * タスクの状態が変わりうる箇所から都度呼ばれ、常にDBの状態とアラームの登録状態を同期させる。
      *
      * `dueAt`が過去(期限到達後)の場合、通常は通知済みとみなしキャンセルするだけでよいが、

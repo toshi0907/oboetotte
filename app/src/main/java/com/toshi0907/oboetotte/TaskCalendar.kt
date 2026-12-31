@@ -164,7 +164,7 @@ private val CellEntryTextStyle = TextStyle(
 private val CellDateTextStyle = CellEntryTextStyle.copy(fontSize = 11.sp, lineHeight = 11.sp)
 
 /**
- * メイン画面のカレンダー表示。[tasks]には全タスクを渡し、表示対象(未完了・期限ありの親タスクで
+ * メイン画面のカレンダー表示。[tasks]には全タスクを渡し、表示対象(未完了・期限ありのタスクで
  * [selectedTagId]のタグ絞り込みに合致するもの)はここで絞り込む。日付をタップすると、その日の
  * タスク一覧をボトムシートで表示し、各行のタップで[onViewTask](確認ダイアログ)を呼ぶ。
  */
@@ -194,8 +194,7 @@ fun TaskCalendar(
 
     val candidates = remember(tasks, selectedTagId) {
         tasks.filter {
-            it.parentTaskId == null && !it.isDone && it.dueAt != null &&
-                it.matchesTagFilter(selectedTagId)
+            !it.isDone && it.dueAt != null && it.matchesTagFilter(selectedTagId)
         }
     }
     val entriesByDate = remember(candidates, gridStart, gridEnd, today, holidays, hideProjected) {

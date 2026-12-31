@@ -2,7 +2,7 @@
 
 **匿名化バックアップ(Issue #168)**: 利用実績の解析用に、ユーザーの詳細情報(個人情報)を伏せたバックアップを通常バックアップとは別ファイルとして作成する機能です。実体は`backup/AnonymizedBackup.kt`。
 
-**形式**: プレーンJSON(ZIPではない。添付ファイルの実体を含めないため)。通常バックアップの`backup.json`(`docs/architecture/local-backup.md`)と同じ構造で、トップレベルに`"anonymized": true`(`AnonymizedBackup.KEY_ANONYMIZED`)を持ちます。ID同士の関連(タスク⇔タグ/親タスク/シリーズ/バイブレーションパターン、添付⇔タスク、操作ログ⇔タスクグループ)と、作成・期限・完了などの日時は丸めずにそのまま残します。伏せ方は次のとおりです。
+**形式**: プレーンJSON(ZIPではない。添付ファイルの実体を含めないため)。通常バックアップの`backup.json`(`docs/architecture/local-backup.md`)と同じ構造で、トップレベルに`"anonymized": true`(`AnonymizedBackup.KEY_ANONYMIZED`)を持ちます。ID同士の関連(タスク⇔タグ/シリーズ/バイブレーションパターン、添付⇔タスク、操作ログ⇔タスクグループ)と、作成・期限・完了などの日時は丸めずにそのまま残します。伏せ方は次のとおりです。
 
 - 自由テキストは文字数のみ(`{"len":12}`。`anonymizedLength`でコードポイント数を数える): タスクの`title`/`url`/`memo`、タグ・チェックリストのテンプレート・バイブレーションパターンの`name`、操作ログの`detail`、通知履歴の`taskTitle`/`triggerCondition`。
 - チェックリスト(タスクの`checklist`・テンプレートの`items`): `Checklist.parse`した項目ごとの`[{"checked":true,"len":5},...]`の配列。

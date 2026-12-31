@@ -76,7 +76,6 @@ object AnonymizedBackup {
                             put("title", textInfo(task.title))
                             put("isDone", task.isDone)
                             put("dueAt", task.dueAt ?: JSONObject.NULL)
-                            put("parentTaskId", task.parentTaskId ?: JSONObject.NULL)
                             // 文字列のカテゴリ値・日付は、インポートしたバックアップ経由で任意の文字列が
                             // 入りうるため、既知の値・正規化した形式のみ残す(それ以外は不明扱い)。
                             put("repeatRule", task.repeatRule?.let { categorical(it, REPEAT_RULES) } ?: JSONObject.NULL)

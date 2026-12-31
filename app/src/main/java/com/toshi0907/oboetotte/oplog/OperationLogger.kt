@@ -105,5 +105,5 @@ object OperationLogger {
         ZonedDateTime.now().minusMonths(RETENTION_MONTHS).toInstant().toEpochMilli()
 }
 
-/** 操作ログの[OperationLog.detail]に記録するタスクの表示名。サブタスクはその旨を併記する。 */
-fun Task.logLabel(): String = if (parentTaskId != null) "「$title」(サブタスク)" else "「$title」"
+/** 操作ログの[OperationLog.detail]に記録するタスクの表示名。 */
+fun Task.logLabel(): String = "「$title」"

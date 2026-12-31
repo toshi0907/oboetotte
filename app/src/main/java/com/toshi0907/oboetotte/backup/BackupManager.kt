@@ -23,6 +23,7 @@ import com.toshi0907.oboetotte.data.TaskTag
 import com.toshi0907.oboetotte.data.TaskTags
 import com.toshi0907.oboetotte.data.VibrationPattern
 import com.toshi0907.oboetotte.data.attachmentGroupId
+import com.toshi0907.oboetotte.data.orphanSubtaskIds
 import com.toshi0907.oboetotte.notification.ReminderScheduler
 import com.toshi0907.oboetotte.notification.VibrationPatternPlayer
 import java.io.BufferedInputStream
@@ -104,7 +105,6 @@ object BackupManager {
                             put("title", task.title)
                             put("isDone", task.isDone)
                             put("dueAt", task.dueAt ?: JSONObject.NULL)
-                            put("parentTaskId", task.parentTaskId ?: JSONObject.NULL)
                             put("repeatRule", task.repeatRule ?: JSONObject.NULL)
                             put("repeatDaysOfWeek", task.repeatDaysOfWeek ?: JSONObject.NULL)
                             put("repeatIntervalDays", task.repeatIntervalDays ?: JSONObject.NULL)
@@ -362,9 +362,17 @@ object BackupManager {
         }
         val vibrationPatternIds = vibrationPatterns.map { it.id }.toSet()
 
+        // サブタスク機能があった頃のバックアップのサブタスクは、通常のタスクとして取り込む(Issue #186)。
+        // parentTaskIdは、親が既に削除されていて一覧に出ていなかったサブタスクを除くためにのみ使う。
         val tasksJson = json.getJSONArray("tasks")
         val importedAt = System.currentTimeMillis()
-        val tasks = (0 until tasksJson.length()).map { i ->
+        val orphanIds = orphanSubtaskIds(
+            (0 until tasksJson.length()).associate { i ->
+                val obj = tasksJson.getJSONObject(i)
+                obj.getLong("id") to if (obj.isNull("parentTaskId")) null else obj.getLong("parentTaskId")
+            }
+        )
+        val (orphanTasks, tasks) = (0 until tasksJson.length()).map { i ->
             val obj = tasksJson.getJSONObject(i)
             val isDone = obj.getBoolean("isDone")
             val pause = importedPause(obj)
@@ -373,7 +381,6 @@ object BackupManager {
                 title = obj.getString("title"),
                 isDone = isDone,
                 dueAt = if (obj.isNull("dueAt")) null else obj.getLong("dueAt"),
-                parentTaskId = if (obj.isNull("parentTaskId")) null else obj.getLong("parentTaskId"),
                 repeatRule = if (obj.isNull("repeatRule")) null else obj.getString("repeatRule"),
                 repeatDaysOfWeek = if (obj.isNull("repeatDaysOfWeek")) null else obj.getString("repeatDaysOfWeek"),
                 // キーの無い旧形式のバックアップはisNullがtrueを返すためnullになる。範囲外の値は無視する
@@ -446,7 +453,7 @@ object BackupManager {
                     obj.getLong("completedAt")
                 }
             )
-        }
+        }.partition { it.id in orphanIds }
 
         // 旧形式のバックアップにはsavedLocations/attachmentsキーが無いため、
         // optJSONArrayで無ければ空扱いにする。
@@ -552,6 +559,12 @@ object BackupManager {
             throw IOException("バックアップの形式が不正です(添付ファイルのメタデータと実体が一致しません)")
         }
 
+        // 取り込まないサブタスクの添付ファイルは、同じ繰り返しシリーズのタスクが残らない場合のみ除く
+        // (実体もここで一時ディレクトリから消す。既存の添付ファイルには触れない)。
+        val orphanGroupIds = orphanTasks.map { it.attachmentGroupId() }.toSet() - taskGroupIds
+        val (orphanAttachments, importedAttachments) = attachments.partition { it.taskId in orphanGroupIds }
+        orphanAttachments.forEach { File(stagingDir, it.storedFileName).delete() }
+
         // ここまでのバリデーションをすべて通過した後にのみ、既存データの削除・新データの反映を行う。
         // DBとファイルシステムは別々のリソースであり単一のトランザクションにできないため、
         // 失敗した場合に「より復元しやすい」順序で処理する。
@@ -590,7 +603,7 @@ object BackupManager {
                 db.taskTagDao().insertAll(tags)
                 db.taskDao().insertAll(tasks)
                 db.savedLocationDao().insertAll(savedLocations)
-                db.taskAttachmentDao().insertAll(attachments)
+                db.taskAttachmentDao().insertAll(importedAttachments)
                 db.vibrationPatternDao().insertAll(vibrationPatterns)
                 if (checklistTemplates != null) {
                     db.checklistTemplateDao().deleteAll()

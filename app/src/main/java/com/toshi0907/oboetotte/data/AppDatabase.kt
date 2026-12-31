@@ -1,11 +1,13 @@
 package com.toshi0907.oboetotte.data
 
 import android.content.Context
+import android.util.Log
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.toshi0907.oboetotte.attachment.AttachmentStorage
 import com.toshi0907.oboetotte.calendarsync.CalendarSyncObserver
 
 @Database(
@@ -22,7 +24,7 @@ import com.toshi0907.oboetotte.calendarsync.CalendarSyncObserver
         ChecklistTemplate::class,
         CalendarSyncEvent::class
     ],
-    version = 38,
+    version = 39,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -445,6 +447,109 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        // サブタスク機能の削除(Issue #186)に伴い、tasks.parentTaskId列を落とす。サブタスクだった行は
+        // 親子関係だけを外して通常のタスクとして残す(親が既に削除されているものだけは取り除く)。方式はMIGRATION_36_37と同じ(テーブルの作り直し)。
+        private val MIGRATION_38_39 = object : Migration(38, 39) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                deleteOrphanSubtasks(db)
+                val columns =
+                    "id, title, isDone, dueAt, repeatRule, repeatDaysOfWeek, " +
+                    "repeatIntervalDays, repeatDates, skipHolidays, pauseStartDate, pauseEndDate, " +
+                    "locationName, latitude, longitude, radiusMeters, notifyOnArrival, notifyOnDeparture, " +
+                    "url, memo, checklist, seriesId, autoSnoozeMinutes, notifyOnlyMode, " +
+                    "persistentNotification, vibrationPatternId, completedAt, tagIds, postponeCount, " +
+                    "attachmentKeepCount"
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `tasks_new` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`title` TEXT NOT NULL, " +
+                        "`isDone` INTEGER NOT NULL, " +
+                        "`dueAt` INTEGER, " +
+                        "`repeatRule` TEXT, " +
+                        "`repeatDaysOfWeek` TEXT, " +
+                        "`repeatIntervalDays` INTEGER, " +
+                        "`repeatDates` TEXT, " +
+                        "`skipHolidays` INTEGER NOT NULL, " +
+                        "`pauseStartDate` TEXT, " +
+                        "`pauseEndDate` TEXT, " +
+                        "`locationName` TEXT, " +
+                        "`latitude` REAL, " +
+                        "`longitude` REAL, " +
+                        "`radiusMeters` INTEGER, " +
+                        "`notifyOnArrival` INTEGER NOT NULL, " +
+                        "`notifyOnDeparture` INTEGER NOT NULL, " +
+                        "`url` TEXT, " +
+                        "`memo` TEXT, " +
+                        "`checklist` TEXT, " +
+                        "`seriesId` INTEGER, " +
+                        "`autoSnoozeMinutes` INTEGER, " +
+                        "`notifyOnlyMode` INTEGER NOT NULL, " +
+                        "`persistentNotification` INTEGER NOT NULL, " +
+                        "`vibrationPatternId` INTEGER, " +
+                        "`completedAt` INTEGER, " +
+                        "`tagIds` TEXT, " +
+                        "`postponeCount` INTEGER NOT NULL, " +
+                        "`attachmentKeepCount` INTEGER)"
+                )
+                db.execSQL("INSERT INTO `tasks_new` ($columns) SELECT $columns FROM `tasks`")
+                // AUTOINCREMENTの採番を引き継ぐ。引き継がないと採番が現存する最大IDまで戻り、削除済みタスクのIDが
+                // 新しいタスクに再利用されて、IDで紐づく操作ログ(taskGroupId)等が別のタスクのものとして扱われる。
+                db.execSQL("DELETE FROM sqlite_sequence WHERE name = 'tasks_new'")
+                db.execSQL(
+                    "INSERT INTO sqlite_sequence (name, seq) " +
+                        "SELECT 'tasks_new', seq FROM sqlite_sequence WHERE name = 'tasks'"
+                )
+                db.execSQL("DROP TABLE `tasks`")
+                db.execSQL("ALTER TABLE `tasks_new` RENAME TO `tasks`")
+            }
+        }
+
+        // MIGRATION_38_39で不要になった添付ファイルの保存名。実体は、マイグレーションが確定した後(onOpen)に削除する
+        // (途中で失敗してロールバックされた場合に、実体だけが失われないようにするため)。
+        @Volatile
+        private var attachmentFilesToDelete: List<String> = emptyList()
+
+        /** 親が既に削除されているサブタスク([orphanSubtaskIds])を、紐づくデータごと削除する。操作ログは残す。 */
+        private fun deleteOrphanSubtasks(db: SupportSQLiteDatabase) {
+            val parentById = mutableMapOf<Long, Long?>()
+            val groupById = mutableMapOf<Long, Long>()
+            db.query("SELECT id, parentTaskId, seriesId FROM tasks").use { cursor ->
+                while (cursor.moveToNext()) {
+                    val id = cursor.getLong(0)
+                    parentById[id] = if (cursor.isNull(1)) null else cursor.getLong(1)
+                    // Task.attachmentGroupId()と同じ。
+                    groupById[id] = if (cursor.isNull(2)) id else cursor.getLong(2)
+                }
+            }
+            val orphanIds = orphanSubtaskIds(parentById)
+            orphanIds.forEach { id ->
+                db.execSQL("DELETE FROM tasks WHERE id = ?", arrayOf<Any>(id))
+                db.execSQL("DELETE FROM geofence_states WHERE taskId = ?", arrayOf<Any>(id))
+            }
+            // 添付ファイルは繰り返しシリーズで共有しているため、同じシリーズのタスクが残っていれば削除しない。
+            val (removed, kept) = groupById.entries.partition { it.key in orphanIds }
+            val files = mutableListOf<String>()
+            (removed.map { it.value }.toSet() - kept.map { it.value }.toSet()).forEach { groupId ->
+                db.query("SELECT storedFileName FROM task_attachments WHERE taskId = ?", arrayOf<Any>(groupId))
+                    .use { cursor -> while (cursor.moveToNext()) files += cursor.getString(0) }
+                db.execSQL("DELETE FROM task_attachments WHERE taskId = ?", arrayOf<Any>(groupId))
+            }
+            attachmentFilesToDelete = files
+        }
+
+        private fun deleteRemovedAttachmentFiles(context: Context) {
+            val files = attachmentFilesToDelete
+            attachmentFilesToDelete = emptyList()
+            files.forEach { name ->
+                try {
+                    AttachmentStorage.delete(context, name)
+                } catch (e: Exception) {
+                    // 実体が残っても表示・動作には影響しないため、DBを開く処理は続ける。
+                    Log.w("AppDatabase", "不要になった添付ファイルの削除に失敗しました", e)
+                }
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -484,8 +589,14 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_34_35,
                         MIGRATION_35_36,
                         MIGRATION_36_37,
-                        MIGRATION_37_38
+                        MIGRATION_37_38,
+                        MIGRATION_38_39
                     )
+                    .addCallback(object : RoomDatabase.Callback() {
+                        override fun onOpen(db: SupportSQLiteDatabase) {
+                            deleteRemovedAttachmentFiles(context.applicationContext)
+                        }
+                    })
                     .fallbackToDestructiveMigration()
                     .build().also {
                         it.invalidationTracker.addObserver(CalendarSyncObserver(context.applicationContext))

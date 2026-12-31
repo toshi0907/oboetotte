@@ -51,13 +51,13 @@ internal data class CalendarSyncPlan(
 )
 
 /**
- * カレンダーに書き込む予定の一覧。対象は未完了・期限ありの親タスクで、繰り返しタスクは現在の未完了分のみ。
+ * カレンダーに書き込む予定の一覧。対象は未完了・期限ありのタスクで、繰り返しタスクは現在の未完了分のみ。
  * タイトルは`15:00 [太郎] 買い物`の形式(タスク名・タグ名・時刻以外の情報は書き込まない)。
  */
 internal fun desiredCalendarEvents(tasks: List<Task>, tags: List<TaskTag>, zone: ZoneId): List<DesiredEvent> =
     tasks.mapNotNull { task ->
         val dueAt = task.dueAt ?: return@mapNotNull null
-        if (task.isDone || task.parentTaskId != null) return@mapNotNull null
+        if (task.isDone) return@mapNotNull null
         val due = Instant.ofEpochMilli(dueAt).atZone(zone)
         DesiredEvent(
             taskId = task.id,

@@ -22,12 +22,11 @@ interface TaskDao {
     suspend fun getPendingWithDueDate(): List<Task>
 
     /**
-     * 期限なし・未完了のトップレベルタスクの件数。期限なしタスクの見直し通知
-     * ([com.toshi0907.oboetotte.review.NoDueReviewReceiver])が使う。一覧の「期限なし」フィルタと
-     * 同じくトップレベルのタスクのみを数える(サブタスクは親ごと表示されるため数えない)。
+     * 期限なし・未完了のタスクの件数。期限なしタスクの見直し通知
+     * ([com.toshi0907.oboetotte.review.NoDueReviewReceiver])が使う(一覧の「期限なし」フィルタと同じ条件)。
      */
-    @Query("SELECT COUNT(*) FROM tasks WHERE dueAt IS NULL AND isDone = 0 AND parentTaskId IS NULL")
-    suspend fun countPendingTopLevelWithoutDueDate(): Int
+    @Query("SELECT COUNT(*) FROM tasks WHERE dueAt IS NULL AND isDone = 0")
+    suspend fun countPendingWithoutDueDate(): Int
 
     @Query(
         "SELECT * FROM tasks WHERE latitude IS NOT NULL AND longitude IS NOT NULL " +
@@ -51,7 +50,7 @@ interface TaskDao {
     suspend fun setDone(taskId: Long, isDone: Boolean, completedAt: Long?): Int
 
     /**
-     * 完了日時が[cutoff]より前の完了済みタスク(トップレベル・サブタスクの両方)。完了済みタスクの
+     * 完了日時が[cutoff]より前の完了済みタスク。完了済みタスクの
      * 自動削除([com.toshi0907.oboetotte.CompletedTaskCleanup])で削除対象を求めるために使う。
      */
     @Query("SELECT * FROM tasks WHERE isDone = 1 AND completedAt IS NOT NULL AND completedAt < :cutoff")

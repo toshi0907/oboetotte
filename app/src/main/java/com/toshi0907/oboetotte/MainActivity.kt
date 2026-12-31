@@ -566,7 +566,6 @@ class MainActivity : ComponentActivity() {
                                     onRescheduleTask = taskViewModel::rescheduleTask,
                                     onPostponeTask = taskViewModel::postponeTask,
                                     onDeleteTask = taskViewModel::deleteTask,
-                                    onAddSubtask = taskViewModel::addSubtask,
                                     onToggleChecklistItem = taskViewModel::toggleChecklistItem,
                                     savedLocations = savedLocations,
                                     vibrationPatterns = vibrationPatterns,
@@ -1000,7 +999,6 @@ fun TaskScreen(
     onToggleDone: (Task) -> Unit,
     onUpdateTask: (Task, TaskEdits) -> Unit,
     onDeleteTask: (Task) -> Unit,
-    onAddSubtask: (Task, String) -> Unit,
     onToggleChecklistItem: (Task, Int, String) -> Unit = { _, _, _ -> },
     onRescheduleTask: (Task, RescheduleOption) -> Unit = { _, _ -> },
     onPostponeTask: (Task, PostponeOption) -> Unit = { _, _ -> },
@@ -1027,7 +1025,7 @@ fun TaskScreen(
 ) {
     var input by remember { mutableStateOf("") }
     var viewingTask by remember { mutableStateOf<Task?>(null) }
-    // 詳細ダイアログ(内部の編集ダイアログ・入れ子の詳細ダイアログを含む)を作り直すためのキー。
+    // 詳細ダイアログ(内部の編集ダイアログを含む)を作り直すためのキー。
     // アプリ外からの要求([openTaskRequest])のたびに差し替え、表示中のダイアログを置き換える。
     var viewingTaskKey by remember { mutableStateOf<Any>(Unit) }
     // 追加ボタン(またはキーボードの確定キー)で登録した直後のタスク。登録完了後にその編集ダイアログを開く。
@@ -1037,8 +1035,8 @@ fun TaskScreen(
         input = ""
     }
     var deletingTask by remember { mutableStateOf<Task?>(null) }
-    // 期日が翌日以降のタスクを完了しようとした際の確認ダイアログの対象。一覧・カレンダー・詳細・編集
-    // ダイアログ(サブタスク表示を含む)のチェックボックスはすべてtoggleDoneWithConfirmationを経由する。
+    // 期日が翌日以降のタスクを完了しようとした際の確認ダイアログの対象。一覧・詳細ダイアログの
+    // チェックボックスはすべてtoggleDoneWithConfirmationを経由する。
     // 画面回転等の再生成でダイアログが消えないよう、IDをrememberSaveableで保持してallTasksから引き当てる。
     var confirmingCompleteTaskId by rememberSaveable { mutableStateOf<Long?>(null) }
     val toggleDoneWithConfirmation: (Task) -> Unit = { task ->
@@ -1217,8 +1215,6 @@ fun TaskScreen(
                     }
                 }
 
-                // 表示フィルタはトップレベルのタスクにのみ適用する(selectedTagId/showCompletedと同じ考え方)。
-                // 合致したトップレベルタスクは、そのサブタスクツリーごとそのまま表示する。
                 val displayedTasks = if (activeDisplayFilters.isEmpty()) {
                     tasks
                 } else {
@@ -1229,10 +1225,8 @@ fun TaskScreen(
 
                 if (!showCalendar) LazyColumn {
                     items(displayedTasks, key = { it.id }) { task ->
-                        TaskTreeRow(
+                        TaskRow(
                             task = task,
-                            allTasks = allTasks,
-                            depth = 0,
                             nowMillis = nowMillis,
                             onToggleDone = toggleDoneWithConfirmation,
                             onViewTask = { viewingTask = it },
@@ -1289,7 +1283,6 @@ fun TaskScreen(
                 operationLogsForTaskGroup = operationLogsForTaskGroup,
                 onToggleDone = toggleDoneWithConfirmation,
                 onUpdateTask = onUpdateTask,
-                onAddSubtask = onAddSubtask,
                 onToggleChecklistItem = onToggleChecklistItem,
                 onRescheduleTask = onRescheduleTask,
                 onPostponeTask = onPostponeTask,
@@ -1305,7 +1298,6 @@ fun TaskScreen(
     addedTask?.let { task ->
         EditTaskDialog(
             task = allTasks.find { it.id == task.id } ?: task,
-            allTasks = allTasks,
             savedLocations = savedLocations,
             vibrationPatterns = vibrationPatterns,
             allAttachments = allAttachments,
@@ -1313,8 +1305,6 @@ fun TaskScreen(
                 onUpdateTask(t, edits)
                 addedTask = null
             },
-            onAddSubtask = onAddSubtask,
-            onToggleDone = toggleDoneWithConfirmation,
             onAddAttachment = onAddAttachment,
             onLaunchCamera = onLaunchCamera,
             onDeleteAttachment = onDeleteAttachment,
@@ -1634,98 +1624,74 @@ fun Task.isDueToday(nowMillis: Long): Boolean =
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun TaskTreeRow(
+fun TaskRow(
     task: Task,
-    allTasks: List<Task>,
-    depth: Int,
     nowMillis: Long,
     onToggleDone: (Task) -> Unit,
     onViewTask: (Task) -> Unit,
     onDeleteTask: (Task) -> Unit
 ) {
-    val children = allTasks.filter { it.parentTaskId == task.id }
     val isOverdue = task.isOverdue(nowMillis)
     val isDueToday = task.isDueToday(nowMillis)
 
-    Column {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .combinedClickable(
-                    onClick = { onViewTask(task) },
-                    onLongClick = { onDeleteTask(task) }
-                )
-                .padding(start = (depth * 20).dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            // 一覧に多くの項目を表示できるよう、行の上下余白を無くしチェックボックスの最小タップ領域
-            // (既定48dp)も縮めて行間を詰める。
-            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 32.dp) {
-                Checkbox(
-                    checked = task.isDone,
-                    onCheckedChange = { onToggleDone(task) }
-                )
-            }
-            Column {
-                Text(
-                    // タイトルの先頭に付与されたタグ名を表示する(例: `[太郎] 買い物`)。
-                    text = task.titleWithTags(LocalTaskTags.current),
-                    textDecoration = if (task.isDone) TextDecoration.LineThrough else null,
-                    color = if (task.isDone) {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    }
-                )
-                if (task.dueAt != null || task.repeatRule != null || locationLabel(task) != null) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        // 先送り回数「↷N」は期限の行の末尾に表示する(期限の色とは別に、閾値以上なら強調)。
-                        val dueText = listOfNotNull(
-                            task.dueAt?.let { formatDueAt(it) },
-                            repeatRuleLabel(task),
-                            locationLabel(task)
-                        ).joinToString(" ・ ")
-                        if (dueText.isNotEmpty()) {
-                            Text(
-                                text = dueText,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = when {
-                                    isOverdue -> MaterialTheme.colorScheme.error
-                                    isDueToday -> if (isSystemInDarkTheme()) Green80 else Green40
-                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                        }
-                        PostponeCountText(task)
-                    }
-                }
-                if (children.isNotEmpty()) {
-                    Text(
-                        text = "${children.count { it.isDone }}/${children.size}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                ChecklistProgressText(task)
-            }
-        }
-        children.forEach { child ->
-            TaskTreeRow(
-                task = child,
-                allTasks = allTasks,
-                depth = depth + 1,
-                nowMillis = nowMillis,
-                onToggleDone = onToggleDone,
-                onViewTask = onViewTask,
-                onDeleteTask = onDeleteTask
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .combinedClickable(
+                onClick = { onViewTask(task) },
+                onLongClick = { onDeleteTask(task) }
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        // 一覧に多くの項目を表示できるよう、行の上下余白を無くしチェックボックスの最小タップ領域
+        // (既定48dp)も縮めて行間を詰める。
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 32.dp) {
+            Checkbox(
+                checked = task.isDone,
+                onCheckedChange = { onToggleDone(task) }
             )
+        }
+        Column {
+            Text(
+                // タイトルの先頭に付与されたタグ名を表示する(例: `[太郎] 買い物`)。
+                text = task.titleWithTags(LocalTaskTags.current),
+                textDecoration = if (task.isDone) TextDecoration.LineThrough else null,
+                color = if (task.isDone) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                }
+            )
+            if (task.dueAt != null || task.repeatRule != null || locationLabel(task) != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    // 先送り回数「↷N」は期限の行の末尾に表示する(期限の色とは別に、閾値以上なら強調)。
+                    val dueText = listOfNotNull(
+                        task.dueAt?.let { formatDueAt(it) },
+                        repeatRuleLabel(task),
+                        locationLabel(task)
+                    ).joinToString(" ・ ")
+                    if (dueText.isNotEmpty()) {
+                        Text(
+                            text = dueText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = when {
+                                isOverdue -> MaterialTheme.colorScheme.error
+                                isDueToday -> if (isSystemInDarkTheme()) Green80 else Green40
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                    }
+                    PostponeCountText(task)
+                }
+            }
+            ChecklistProgressText(task)
         }
     }
 }
 
-/** チェックリストがあれば一覧の行に「☑ 完了数/全体数」を表示する([TaskTreeRow]・[SubtaskTreeRow]共通)。 */
+/** チェックリストがあれば一覧の行に「☑ 完了数/全体数」を表示する([TaskRow]から使う)。 */
 @Composable
 private fun ChecklistProgressText(task: Task) {
     val items = remember(task.checklist) { Checklist.parse(task.checklist) }
@@ -1789,12 +1755,10 @@ private fun LinkifiedMemoText(memo: String) {
 
 /**
  * タスク行タップで最初に開く読み取り専用の確認ダイアログ。[EditTaskDialog]と同じ項目
- * (タイトル・タグ・期限・繰り返し・位置情報・URL・メモ・添付ファイル・サブタスク一覧)を
+ * (タイトル・タグ・期限・繰り返し・位置情報・URL・メモ・添付ファイル)を
  * すべて表示するが、値を書き換える操作は上部の「編集」ボタンから[EditTaskDialog]を開いた
- * 先でのみ行う(添付ファイルの追加・削除、サブタスクの追加もここには置かない)。チェックボックスに
+ * 先でのみ行う(添付ファイルの追加・削除もここには置かない)。チェックボックスに
  * よる完了/未完了の切り替えと添付ファイルを開く操作は、一覧行と同様にここでも直接行える。
- * サブタスク行をタップすると、そのサブタスクの[TaskDetailDialog]がこの上に重ねて開く
- * ([EditTaskDialog]の`nestedTask`と同じ、自分自身を再帰的に呼び出す入れ子構造)。
  * 表示中に編集が保存されても`task`引数自体は古いスナップショットのままなので、
  * 常に`allTasks`から最新の値(`current`)を探し直して表示する。
  */
@@ -1809,7 +1773,6 @@ fun TaskDetailDialog(
     operationLogsForTaskGroup: (Long) -> Flow<List<OperationLog>> = { flowOf(emptyList()) },
     onToggleDone: (Task) -> Unit,
     onUpdateTask: (Task, TaskEdits) -> Unit,
-    onAddSubtask: (Task, String) -> Unit,
     onToggleChecklistItem: (Task, Int, String) -> Unit = { _, _, _ -> },
     onRescheduleTask: (Task, RescheduleOption) -> Unit = { _, _ -> },
     onPostponeTask: (Task, PostponeOption) -> Unit = { _, _ -> },
@@ -1830,15 +1793,12 @@ fun TaskDetailDialog(
     // 延期ボタンの時刻(設定画面「期限のクイック選択」)。ダイアログを開いた時点で読み込む(EditTaskDialogと同じ)。
     val dueTimePresets = remember { DueTimePresetSettings.getAll(context) }
     var editing by remember(task.id) { mutableStateOf(false) }
-    var nestedViewTask by remember { mutableStateOf<Task?>(null) }
     // 全画面ビューアで表示中の添付ファイルと、開いたときのPDFのページ番号(画像は0)
     var viewerTarget by remember { mutableStateOf<Pair<TaskAttachment, Int>?>(null) }
     // 操作ログは初期状態では折りたたみ、見出しのタップで展開する。
     var showOperationLogs by remember(task.id) { mutableStateOf(false) }
-    val subtasks = allTasks.filter { it.parentTaskId == current.id }
     val attachments = allAttachments.filter { it.taskId == current.attachmentGroupId() }
-    // 繰り返しタスクはシリーズ全体(attachmentGroupIdが共通)の操作ログを表示する。サブタスクへの
-    // 操作はそのサブタスク自身の詳細にのみ表示する(サブタスク追加は親タスクへの操作として記録)。
+    // 繰り返しタスクはシリーズ全体(attachmentGroupIdが共通)の操作ログを表示する。
     val taskGroupId = current.attachmentGroupId()
     val taskOperationLogs by remember(taskGroupId) { operationLogsForTaskGroup(taskGroupId) }
         .collectAsState(initial = emptyList())
@@ -2001,18 +1961,6 @@ fun TaskDetailDialog(
                         )
                     }
                 }
-                if (subtasks.isNotEmpty()) {
-                    Text(text = "サブタスク", style = MaterialTheme.typography.titleSmall)
-                    subtasks.forEach { subtask ->
-                        SubtaskTreeRow(
-                            task = subtask,
-                            allTasks = allTasks,
-                            depth = 0,
-                            onToggleDone = onToggleDone,
-                            onOpenTask = { nestedViewTask = it }
-                        )
-                    }
-                }
                 HorizontalDivider()
                 Row(
                     modifier = Modifier
@@ -2062,7 +2010,6 @@ fun TaskDetailDialog(
     if (editing) {
         EditTaskDialog(
             task = current,
-            allTasks = allTasks,
             savedLocations = savedLocations,
             vibrationPatterns = vibrationPatterns,
             allAttachments = allAttachments,
@@ -2070,33 +2017,10 @@ fun TaskDetailDialog(
                 onUpdateTask(t, edits)
                 editing = false
             },
-            onAddSubtask = onAddSubtask,
-            onToggleDone = onToggleDone,
             onAddAttachment = onAddAttachment,
             onLaunchCamera = onLaunchCamera,
             onDeleteAttachment = onDeleteAttachment,
             onDismiss = { editing = false }
-        )
-    }
-
-    nestedViewTask?.let { nested ->
-        TaskDetailDialog(
-            task = nested,
-            allTasks = allTasks,
-            savedLocations = savedLocations,
-            vibrationPatterns = vibrationPatterns,
-            allAttachments = allAttachments,
-            operationLogsForTaskGroup = operationLogsForTaskGroup,
-            onToggleDone = onToggleDone,
-            onUpdateTask = onUpdateTask,
-            onAddSubtask = onAddSubtask,
-            onToggleChecklistItem = onToggleChecklistItem,
-            onRescheduleTask = onRescheduleTask,
-            onPostponeTask = onPostponeTask,
-            onAddAttachment = onAddAttachment,
-            onLaunchCamera = onLaunchCamera,
-            onDeleteAttachment = onDeleteAttachment,
-            onDismiss = { nestedViewTask = null }
         )
     }
 }
@@ -3539,55 +3463,6 @@ private fun <T> ManageNamedItemsDialog(
     )
 }
 
-@Composable
-fun SubtaskTreeRow(
-    task: Task,
-    allTasks: List<Task>,
-    depth: Int,
-    onToggleDone: (Task) -> Unit,
-    onOpenTask: (Task) -> Unit
-) {
-    val children = allTasks.filter { it.parentTaskId == task.id }
-
-    Column {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = (depth * 20).dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Checkbox(
-                checked = task.isDone,
-                onCheckedChange = { onToggleDone(task) }
-            )
-            Column(modifier = Modifier.clickable { onOpenTask(task) }) {
-                Text(
-                    text = task.title,
-                    textDecoration = if (task.isDone) TextDecoration.LineThrough else null
-                )
-                if (children.isNotEmpty()) {
-                    Text(
-                        text = "${children.count { it.isDone }}/${children.size}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                ChecklistProgressText(task)
-            }
-        }
-        children.forEach { child ->
-            SubtaskTreeRow(
-                task = child,
-                allTasks = allTasks,
-                depth = depth + 1,
-                onToggleDone = onToggleDone,
-                onOpenTask = onOpenTask
-            )
-        }
-    }
-}
-
 private enum class LocationSourceTab { ADDRESS, CURRENT, SAVED }
 
 private enum class LocationInputMode { ADDRESS, CURRENT }
@@ -4061,13 +3936,10 @@ private fun EditTaskSectionTitle(text: String) {
 @Composable
 fun EditTaskDialog(
     task: Task,
-    allTasks: List<Task>,
     savedLocations: List<SavedLocation> = emptyList(),
     vibrationPatterns: List<VibrationPattern> = emptyList(),
     allAttachments: List<TaskAttachment> = emptyList(),
     onConfirm: (task: Task, edits: TaskEdits) -> Unit,
-    onAddSubtask: (Task, String) -> Unit,
-    onToggleDone: (Task) -> Unit,
     onAddAttachment: (Task, Uri) -> Unit = { _, _ -> },
     onLaunchCamera: (Task) -> Unit = {},
     onDeleteAttachment: (TaskAttachment) -> Unit = {},
@@ -4144,9 +4016,6 @@ fun EditTaskDialog(
     }
     var showDatePicker by remember { mutableStateOf(false) }
     var pendingDateMillis by remember { mutableStateOf<Long?>(null) }
-    var subtaskInput by remember(task.id) { mutableStateOf("") }
-    var nestedTask by remember { mutableStateOf<Task?>(null) }
-    val subtasks = allTasks.filter { it.parentTaskId == task.id }
 
     var locationTab by remember(task.id) {
         val matchesSavedLocation = task.latitude != null && task.longitude != null &&
@@ -4874,36 +4743,6 @@ fun EditTaskDialog(
                         )
                     }
                 }
-
-                EditTaskSectionTitle("サブタスク")
-                subtasks.forEach { subtask ->
-                    SubtaskTreeRow(
-                        task = subtask,
-                        allTasks = allTasks,
-                        depth = 0,
-                        onToggleDone = onToggleDone,
-                        onOpenTask = { nestedTask = it }
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    OutlinedTextField(
-                        value = subtaskInput,
-                        onValueChange = { subtaskInput = it },
-                        modifier = Modifier.weight(1f),
-                        label = { Text("サブタスクを追加") },
-                        singleLine = true
-                    )
-                    TextButton(onClick = {
-                        onAddSubtask(task, subtaskInput)
-                        subtaskInput = ""
-                    }) {
-                        Text("追加")
-                    }
-                }
             }
         },
         confirmButton = {
@@ -5084,26 +4923,6 @@ fun EditTaskDialog(
                     Text("キャンセル")
                 }
             }
-        )
-    }
-
-    nestedTask?.let { nested ->
-        EditTaskDialog(
-            task = nested,
-            allTasks = allTasks,
-            savedLocations = savedLocations,
-            vibrationPatterns = vibrationPatterns,
-            allAttachments = allAttachments,
-            onConfirm = { t, edits ->
-                onConfirm(t, edits)
-                nestedTask = null
-            },
-            onAddSubtask = onAddSubtask,
-            onToggleDone = onToggleDone,
-            onAddAttachment = onAddAttachment,
-            onLaunchCamera = onLaunchCamera,
-            onDeleteAttachment = onDeleteAttachment,
-            onDismiss = { nestedTask = null }
         )
     }
 
@@ -5554,8 +5373,7 @@ fun TaskScreenPreview() {
             onAddTask = { _, _ -> },
             onToggleDone = {},
             onUpdateTask = { _, _ -> },
-            onDeleteTask = {},
-            onAddSubtask = { _, _ -> }
+            onDeleteTask = {}
         )
     }
 }
