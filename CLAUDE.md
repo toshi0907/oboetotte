@@ -68,6 +68,7 @@ GitHub Issueに対応する形で実装を行った場合は、対応内容のPR
 - 画面構成(MainActivity): `docs/architecture/screen-structure.md`
 - タスク一覧画面(TaskScreen): `docs/architecture/task-list-screen.md`
 - カレンダー表示: `docs/architecture/calendar-view.md`
+- カレンダー同期(端末のカレンダーへの書き込み): `docs/architecture/calendar-sync.md`
 - 設定画面(SettingsScreen): `docs/architecture/settings-screen.md`
 - サブタスクのツリー表示: `docs/architecture/subtask-tree.md`
 - 完了済みタスクの自動削除: `docs/architecture/completed-task-cleanup.md`
