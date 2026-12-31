@@ -39,15 +39,14 @@ class CalendarSyncPlanTest {
     }
 
     @Test
-    fun excludesDoneSubtaskAndNoDue() {
+    fun excludesDoneAndNoDue() {
         val dueAt = due("2026-01-10T06:00:00Z")
         val tasks = listOf(
             Task(id = 1, title = "完了", dueAt = dueAt, isDone = true),
-            Task(id = 2, title = "サブ", dueAt = dueAt, parentTaskId = 9),
-            Task(id = 3, title = "期限なし"),
-            Task(id = 4, title = "対象", dueAt = dueAt, repeatRule = "DAILY")
+            Task(id = 2, title = "期限なし"),
+            Task(id = 3, title = "対象", dueAt = dueAt, repeatRule = "DAILY")
         )
-        assertEquals(listOf(4L), desiredCalendarEvents(tasks, emptyList(), zone).map { it.taskId })
+        assertEquals(listOf(3L), desiredCalendarEvents(tasks, emptyList(), zone).map { it.taskId })
     }
 
     @Test

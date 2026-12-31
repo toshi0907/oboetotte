@@ -104,7 +104,6 @@ object BackupManager {
                             put("title", task.title)
                             put("isDone", task.isDone)
                             put("dueAt", task.dueAt ?: JSONObject.NULL)
-                            put("parentTaskId", task.parentTaskId ?: JSONObject.NULL)
                             put("repeatRule", task.repeatRule ?: JSONObject.NULL)
                             put("repeatDaysOfWeek", task.repeatDaysOfWeek ?: JSONObject.NULL)
                             put("repeatIntervalDays", task.repeatIntervalDays ?: JSONObject.NULL)
@@ -362,6 +361,8 @@ object BackupManager {
         }
         val vibrationPatternIds = vibrationPatterns.map { it.id }.toSet()
 
+        // サブタスク機能があった頃のバックアップに含まれるparentTaskIdは読まずに無視し、サブタスクも通常の
+        // タスクとして取り込む(Issue #186)。
         val tasksJson = json.getJSONArray("tasks")
         val importedAt = System.currentTimeMillis()
         val tasks = (0 until tasksJson.length()).map { i ->
@@ -373,7 +374,6 @@ object BackupManager {
                 title = obj.getString("title"),
                 isDone = isDone,
                 dueAt = if (obj.isNull("dueAt")) null else obj.getLong("dueAt"),
-                parentTaskId = if (obj.isNull("parentTaskId")) null else obj.getLong("parentTaskId"),
                 repeatRule = if (obj.isNull("repeatRule")) null else obj.getString("repeatRule"),
                 repeatDaysOfWeek = if (obj.isNull("repeatDaysOfWeek")) null else obj.getString("repeatDaysOfWeek"),
                 // キーの無い旧形式のバックアップはisNullがtrueを返すためnullになる。範囲外の値は無視する

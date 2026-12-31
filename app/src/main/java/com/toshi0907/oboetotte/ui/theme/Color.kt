@@ -17,7 +17,7 @@ val Green40 = Color(0xFF2E7D32)
 /**
  * 期限切れタスクの強調表示に使う赤系の色(Material3のデフォルトerrorカラー相当)。
  * ダイナミックカラーの影響を受けないよう固定値。ウィジェット(Jetpack Glance)では
- * `MaterialTheme.colorScheme.error`を参照できないため、メイン画面([TaskTreeRow])とは
+ * `MaterialTheme.colorScheme.error`を参照できないため、メイン画面([TaskRow])とは
  * 別にこちらを使う。
  */
 val Red80 = Color(0xFFFFB4AB)

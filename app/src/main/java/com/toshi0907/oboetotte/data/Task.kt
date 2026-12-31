@@ -10,7 +10,6 @@ data class Task(
     val title: String,
     val isDone: Boolean = false,
     val dueAt: Long? = null,
-    val parentTaskId: Long? = null,
     val repeatRule: String? = null,
     val repeatDaysOfWeek: String? = null,
     // repeatRuleがRepeatRule.AFTER_COMPLETIONの場合の間隔(日数、1以上)。完了日からこの日数後を

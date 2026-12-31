@@ -23,7 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 /**
- * [NoDueReviewScheduler]が予約した週次アラームを受け、期限なし・未完了のトップレベルタスクが
+ * [NoDueReviewScheduler]が予約した週次アラームを受け、期限なし・未完了のタスクが
  * 1件以上あれば見直しを促す通知を表示する(0件なら通知しない)。通知のタップで
  * [MainActivity.noDueReviewIntent]により「期限なし」フィルタのみを適用したタスク一覧を開く。
  * 通知処理の前に[NoDueReviewScheduler.claimOccurrence]で今回の回を確保し(翌週分の予約を兼ねる)、
@@ -53,7 +53,7 @@ class NoDueReviewReceiver : BroadcastReceiver() {
     private suspend fun notifyIfNeeded(context: Context) {
         if (NoDueReviewSettings.isEnabled(context)) {
             val db = AppDatabase.getInstance(context)
-            val count = db.taskDao().countPendingTopLevelWithoutDueDate()
+            val count = db.taskDao().countPendingWithoutDueDate()
             // 件数の取得中に設定で無効化された場合は通知しない。
             if (count > 0 && NoDueReviewSettings.isEnabled(context) && showNotification(context, count)) {
                 db.notificationLogDao().insertAndTrim(

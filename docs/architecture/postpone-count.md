@@ -8,7 +8,7 @@
   - 数えない: 通知のスヌーズ(通知時刻のみずらし`dueAt`は変えない)・オートスヌーズ・前倒し・期限の追加/削除・完了済みタスクの変更。
 - 回数はIntの上限で止める(`TaskDao.reschedule`のSQLも同様)。
 - **繰り返しタスク**: 回ごとに数える。`TaskCompletion.complete`で次回分を生成する際に0へ戻す。
-- **表示**: `PostponeCountText`(`MainActivity.kt`)。0回、および期限の無いタスク(後から期限を外した場合。回数自体は保持)は非表示。一覧(`TaskTreeRow`)では期限の行の末尾、詳細画面(`TaskDetailDialog`)では期限表示の右に置く。未完了かつ回数が閾値以上なら`colorScheme.error`・太字で強調する(完了済みは常に通常の補助色)。カレンダー表示・ウィジェット・サブタスクのツリー表示には出さない。
+- **表示**: `PostponeCountText`(`MainActivity.kt`)。0回、および期限の無いタスク(後から期限を外した場合。回数自体は保持)は非表示。一覧(`TaskRow`)では期限の行の末尾、詳細画面(`TaskDetailDialog`)では期限表示の右に置く。未完了かつ回数が閾値以上なら`colorScheme.error`・太字で強調する(完了済みは常に通常の補助色)。カレンダー表示・ウィジェットには出さない。
 - **閾値**: 設定画面「先送り回数」セクション(「期限のクイック選択」の直後)で変更。`PostponeCountSettings`(SharedPreferences、1〜99回、既定5回)に保存し、`TaskViewModel.postponeHighlightThreshold`→`LocalPostponeHighlightThreshold`(CompositionLocal)で各画面へ渡す。変更は操作ログ「設定変更」に記録。
 - **バックアップ**: ローカル/クラウドバックアップのタスクに`postponeCount`を含める。キーの無い旧形式(またはnull)は0、範囲外の値はIntの範囲に丸めて取り込む。閾値の設定はバックアップ対象外(他の設定と同じ)。
 - 操作ログの「タスク編集」等の変更内容には回数の変化を含めない(期限の変更として記録される)。

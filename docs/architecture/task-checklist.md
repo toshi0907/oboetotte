@@ -6,7 +6,7 @@
 
 **詳細画面(`TaskDetailDialog`)**: メモの直後に「チェックリスト(完了数/全体数)」と各項目を`Checkbox`付きで表示し、行(またはチェックボックス)のタップで`TaskViewModel.toggleChecklistItem(task, index, expectedText)`を呼ぶ。この処理は`Mutex`で直列化した上でDBの最新値を読み直し、`index`の項目のテキストが`expectedText`と異なれば(表示後に編集で位置がずれた場合)同じテキストの項目が1つだけあればそれを反転し(複数あれば判別できないため何もしない)、`TaskDao.setChecklist`で`checklist`カラムだけを更新する(古いスナップショットで完了状態等を巻き戻さないため)。操作ログに「チェックリスト項目をチェック」/「チェックリスト項目のチェックを外す」を記録する。
 
-**一覧**: `TaskTreeRow`(メイン画面)・`SubtaskTreeRow`(詳細・編集画面のサブタスク)に、共通の`ChecklistProgressText`でチェックリストがあれば「☑ 完了数/全体数」を表示する。
+**一覧**: `TaskRow`(メイン画面)に、`ChecklistProgressText`でチェックリストがあれば「☑ 完了数/全体数」を表示する。
 
 **繰り返しタスク**: `TaskCompletion.complete`で次回分を生成する際、DBから読み直した最新の`checklist`を`Checklist.resetChecks`で項目を引き継ぎつつチェックをすべて外す。
 

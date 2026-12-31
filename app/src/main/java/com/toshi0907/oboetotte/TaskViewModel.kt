@@ -630,7 +630,7 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * 一覧に表示するトップレベルのタスク。「完了済みを表示」がオフの場合も、完了から
+     * 一覧に表示するタスク。「完了済みを表示」がオフの場合も、完了から
      * [recentlyCompletedVisibleMinutes]分以内のタスクは表示する。
      */
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -640,9 +640,7 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
         _showCompleted,
         _recentlyCompletedVisibleMinutes
     ) { tasks, tagId, showCompleted, visibleMinutes ->
-        val filtered = tasks.filter {
-            it.parentTaskId == null && it.matchesTagFilter(tagId)
-        }
+        val filtered = tasks.filter { it.matchesTagFilter(tagId) }
         // 「完了済みを表示」がオンなら時間で絞り込まない(null)。
         filtered to visibleMinutes.takeUnless { showCompleted }
     }.transformLatest { (filtered, visibleMinutes) ->
@@ -1115,22 +1113,6 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun addSubtask(parent: Task, title: String) {
-        val trimmed = title.trim()
-        if (trimmed.isEmpty()) return
-        viewModelScope.launch {
-            val newSubtask = Task(
-                title = trimmed,
-                parentTaskId = parent.id,
-                dueAt = System.currentTimeMillis() + DEFAULT_DUE_DELAY_MILLIS
-            )
-            val id = taskDao.insert(newSubtask)
-            ReminderScheduler.schedule(appContext, newSubtask.copy(id = id))
-            logOperation("サブタスク追加", "${parent.logLabel()}に「$trimmed」", parent.attachmentGroupId())
-            refreshTaskWidget(appContext)
-        }
-    }
-
     fun addTag(name: String) {
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return
@@ -1569,7 +1551,7 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
         const val UNASSIGNED_TAG_ID = -1L
 
         /**
-         * タスク・サブタスク登録時にデフォルトで設定する期限までの猶予(1時間)。
+         * タスク登録時にデフォルトで設定する期限までの猶予(1時間)。
          * [com.toshi0907.oboetotte.share.ShareReceiverActivity]も共有によるタスク追加時に
          * 同じデフォルト値を使うため公開している。
          */
@@ -1582,8 +1564,6 @@ private fun vibrationSummary(onMs: Long, offMs: Long, durationMs: Long): String 
 
 /**
  * タスク一覧の表示フィルタ。複数選択時はOR条件(いずれか1つでも合致すれば表示)。
- * トップレベルのタスクにのみ適用し、判定結果に応じてサブタスクツリーごと表示/非表示を切り替える
- * (`selectedTagId`/`showCompleted`と同じ考え方。サブタスク単体の合致では表示されない)。
  */
 enum class TaskDisplayFilter {
     /** URLが設定されている項目 */

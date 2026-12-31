@@ -22,7 +22,7 @@ import com.toshi0907.oboetotte.calendarsync.CalendarSyncObserver
         ChecklistTemplate::class,
         CalendarSyncEvent::class
     ],
-    version = 38,
+    version = 39,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -445,6 +445,62 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        // サブタスク機能の削除(Issue #186)に伴い、tasks.parentTaskId列を落とす。サブタスクだった行も削除せず、
+        // 親子関係だけを外して通常のタスクとして残す。方式はMIGRATION_36_37と同じ(テーブルの作り直し)。
+        private val MIGRATION_38_39 = object : Migration(38, 39) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val columns =
+                    "id, title, isDone, dueAt, repeatRule, repeatDaysOfWeek, " +
+                    "repeatIntervalDays, repeatDates, skipHolidays, pauseStartDate, pauseEndDate, " +
+                    "locationName, latitude, longitude, radiusMeters, notifyOnArrival, notifyOnDeparture, " +
+                    "url, memo, checklist, seriesId, autoSnoozeMinutes, notifyOnlyMode, " +
+                    "persistentNotification, vibrationPatternId, completedAt, tagIds, postponeCount, " +
+                    "attachmentKeepCount"
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `tasks_new` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`title` TEXT NOT NULL, " +
+                        "`isDone` INTEGER NOT NULL, " +
+                        "`dueAt` INTEGER, " +
+                        "`repeatRule` TEXT, " +
+                        "`repeatDaysOfWeek` TEXT, " +
+                        "`repeatIntervalDays` INTEGER, " +
+                        "`repeatDates` TEXT, " +
+                        "`skipHolidays` INTEGER NOT NULL, " +
+                        "`pauseStartDate` TEXT, " +
+                        "`pauseEndDate` TEXT, " +
+                        "`locationName` TEXT, " +
+                        "`latitude` REAL, " +
+                        "`longitude` REAL, " +
+                        "`radiusMeters` INTEGER, " +
+                        "`notifyOnArrival` INTEGER NOT NULL, " +
+                        "`notifyOnDeparture` INTEGER NOT NULL, " +
+                        "`url` TEXT, " +
+                        "`memo` TEXT, " +
+                        "`checklist` TEXT, " +
+                        "`seriesId` INTEGER, " +
+                        "`autoSnoozeMinutes` INTEGER, " +
+                        "`notifyOnlyMode` INTEGER NOT NULL, " +
+                        "`persistentNotification` INTEGER NOT NULL, " +
+                        "`vibrationPatternId` INTEGER, " +
+                        "`completedAt` INTEGER, " +
+                        "`tagIds` TEXT, " +
+                        "`postponeCount` INTEGER NOT NULL, " +
+                        "`attachmentKeepCount` INTEGER)"
+                )
+                db.execSQL("INSERT INTO `tasks_new` ($columns) SELECT $columns FROM `tasks`")
+                // AUTOINCREMENTの採番を引き継ぐ。引き継がないと採番が現存する最大IDまで戻り、削除済みタスクのIDが
+                // 新しいタスクに再利用されて、IDで紐づく操作ログ(taskGroupId)等が別のタスクのものとして扱われる。
+                db.execSQL("DELETE FROM sqlite_sequence WHERE name = 'tasks_new'")
+                db.execSQL(
+                    "INSERT INTO sqlite_sequence (name, seq) " +
+                        "SELECT 'tasks_new', seq FROM sqlite_sequence WHERE name = 'tasks'"
+                )
+                db.execSQL("DROP TABLE `tasks`")
+                db.execSQL("ALTER TABLE `tasks_new` RENAME TO `tasks`")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -484,7 +540,8 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_34_35,
                         MIGRATION_35_36,
                         MIGRATION_36_37,
-                        MIGRATION_37_38
+                        MIGRATION_37_38,
+                        MIGRATION_38_39
                     )
                     .fallbackToDestructiveMigration()
                     .build().also {

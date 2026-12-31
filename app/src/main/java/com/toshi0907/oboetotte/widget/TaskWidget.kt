@@ -63,10 +63,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
 /**
- * ホーム画面ウィジェット。トップレベルの未完了タスクを、メイン画面と同じ並び順
+ * ホーム画面ウィジェット。未完了タスクを、メイン画面と同じ並び順
  * (期限が近い順。[com.toshi0907.oboetotte.data.TaskDao.getAll]のクエリ順序をそのまま利用)で
  * 一覧表示する。各行はタイトルに加え、期限があれば期限日時(メイン画面と同じ
- * [com.toshi0907.oboetotte.formatDueAt]の書式)を表示し、メイン画面([com.toshi0907.oboetotte.TaskTreeRow])
+ * [com.toshi0907.oboetotte.formatDueAt]の書式)を表示し、メイン画面([com.toshi0907.oboetotte.TaskRow])
  * と同じく期限切れは赤系・当日期限は緑系で色分けする([dueTextColor])。URLがあれば、表示を
  * コンパクトに保つためURL文字列そのものではなく「[LINK_LABEL]」というラベルを、メイン画面の
  * URLリンク表示([com.toshi0907.oboetotte.MainActivity]内のタスク詳細と同じ`colorScheme.primary`相当)
@@ -96,7 +96,7 @@ class TaskWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val db = AppDatabase.getInstance(context)
         val tasks = db.taskDao().getAll().first()
-            .filter { it.parentTaskId == null && !it.isDone }
+            .filter { !it.isDone }
         // タイトル先頭のタグ名表示用(メイン画面と同じ`[太郎] タイトル`の形式)。
         val tags = db.taskTagDao().getAll().first()
         val isDarkTheme = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
@@ -315,7 +315,7 @@ private fun useDarkPalette(background: WidgetBackground, isDarkTheme: Boolean): 
     }
 
 /**
- * 期限表示の文字色。メイン画面([com.toshi0907.oboetotte.TaskTreeRow])と同じく、期限切れは赤系
+ * 期限表示の文字色。メイン画面([com.toshi0907.oboetotte.TaskRow])と同じく、期限切れは赤系
  * ([Red40]/[Red80])、当日期限は緑系([Green40]/[Green80])で強調し、それ以外は[textStyle]どおりの
  * 既定色(`null`)とする。ウィジェットではメイン画面のように`MaterialTheme.colorScheme`を参照できない
  * ため、赤・緑とも固定値を使う。どちらの濃淡を使うかは[useDarkPalette]で判定する。
