@@ -22,7 +22,7 @@ import com.toshi0907.oboetotte.calendarsync.CalendarSyncObserver
         ChecklistTemplate::class,
         CalendarSyncEvent::class
     ],
-    version = 37,
+    version = 38,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -423,6 +423,28 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        // タグの色分けの削除(Issue #184)に伴い、task_tags.color列を落とす。MIGRATION_36_37と同じく、新しいテーブルに
+        // 残す列だけをコピーして入れ替える(ALTER TABLE DROP COLUMNは端末によって使えないため)。
+        private val MIGRATION_37_38 = object : Migration(37, 38) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `task_tags_new` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`name` TEXT NOT NULL)"
+                )
+                db.execSQL("INSERT INTO `task_tags_new` (id, name) SELECT id, name FROM `task_tags`")
+                // AUTOINCREMENTの採番を引き継ぐ。引き継がないと削除済みタグのIDが新しいタグに再利用され、
+                // IDを保存しているウィジェットの絞り込み等が別のタグを指してしまう。
+                db.execSQL("DELETE FROM sqlite_sequence WHERE name = 'task_tags_new'")
+                db.execSQL(
+                    "INSERT INTO sqlite_sequence (name, seq) " +
+                        "SELECT 'task_tags_new', seq FROM sqlite_sequence WHERE name = 'task_tags'"
+                )
+                db.execSQL("DROP TABLE `task_tags`")
+                db.execSQL("ALTER TABLE `task_tags_new` RENAME TO `task_tags`")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -461,7 +483,8 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_33_34,
                         MIGRATION_34_35,
                         MIGRATION_35_36,
-                        MIGRATION_36_37
+                        MIGRATION_36_37,
+                        MIGRATION_37_38
                     )
                     .fallbackToDestructiveMigration()
                     .build().also {

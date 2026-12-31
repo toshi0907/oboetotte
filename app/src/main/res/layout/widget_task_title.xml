@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- ウィジェットの、色付きのタグ名を含むタスク名(TaskWidgetのtaskTitleRemoteViews)。
-     1つのテキスト内で色を分けられないGlanceのTextの代わりに使い、見た目(既定の文字サイズ等)は揃える。 -->
-<TextView xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/widget_task_title"
-    android:layout_width="match_parent"
-    android:layout_height="wrap_content"
-    android:ellipsize="end"
-    android:textDirection="locale" />

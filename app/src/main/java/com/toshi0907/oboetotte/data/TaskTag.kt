@@ -11,9 +11,7 @@ import androidx.room.PrimaryKey
 data class TaskTag(
     @PrimaryKey(autoGenerate = true)
     val id: Long = 0,
-    val name: String,
-    // 色(Issue #180)。形式は[TagColors]を参照。nullは色なし。
-    val color: String? = null
+    val name: String
 )
 
 /** [Task.tagIds](カンマ区切りのタグID)との相互変換。 */
@@ -33,18 +31,11 @@ object TaskTags {
      * 付与されたタグが無ければ空文字列。並び順はタグの一覧([tags])の順。
      */
     fun prefix(tagIds: String?, tags: List<TaskTag>): String {
-        val attached = attachedTags(tagIds, tags)
-        return if (attached.isEmpty()) "" else attached.joinToString("") { label(it) } + " "
-    }
-
-    /** [tagIds]で付与されているタグ。並び順・存在しないIDの扱いは[prefix]と同じ。 */
-    fun attachedTags(tagIds: String?, tags: List<TaskTag>): List<TaskTag> {
         val ids = parse(tagIds).toSet()
-        return if (ids.isEmpty()) emptyList() else tags.filter { it.id in ids }
+        if (ids.isEmpty()) return ""
+        val names = tags.filter { it.id in ids }.map { it.name }
+        return if (names.isEmpty()) "" else names.joinToString("") { "[$it]" } + " "
     }
-
-    /** タイトル先頭に付ける、タグ1つ分の表示(例: `[太郎]`)。 */
-    fun label(tag: TaskTag): String = "[${tag.name}]"
 }
 
 /** タイトルの先頭にタグ名を付けた表示用の文字列(例: `[太郎] 買い物`)。 */

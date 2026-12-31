@@ -44,7 +44,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
@@ -53,6 +52,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.toshi0907.oboetotte.data.Task
+import com.toshi0907.oboetotte.data.titleWithTags
 import com.toshi0907.oboetotte.ui.theme.Green40
 import com.toshi0907.oboetotte.ui.theme.Green80
 import java.time.Instant
@@ -440,7 +440,7 @@ private fun CalendarEntryLabel(entry: CalendarEntry, nowMillis: Long, modifier: 
         contentAlignment = Alignment.CenterStart
     ) {
         Text(
-            text = taskTitleText(entry.task).let { if (entry.isProjected) AnnotatedString("↻") + it else it },
+            text = entry.task.titleWithTags(LocalTaskTags.current).let { if (entry.isProjected) "↻$it" else it },
             style = CellEntryTextStyle,
             color = colors.content,
             maxLines = 1,
@@ -496,7 +496,7 @@ private fun CalendarDaySheetContent(
                         modifier = Modifier.width(44.dp)
                     )
                     Text(
-                        text = taskTitleText(entry.task),
+                        text = entry.task.titleWithTags(LocalTaskTags.current),
                         color = when {
                             entry.isProjected -> colors.content
                             entry.task.isOverdue(nowMillis) -> MaterialTheme.colorScheme.error

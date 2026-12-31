@@ -36,7 +36,6 @@ import com.toshi0907.oboetotte.data.Task
 import com.toshi0907.oboetotte.data.TaskAttachment
 import androidx.room.withTransaction
 import com.toshi0907.oboetotte.data.ChecklistTemplate
-import com.toshi0907.oboetotte.data.TagColors
 import com.toshi0907.oboetotte.data.TaskTag
 import com.toshi0907.oboetotte.data.TaskTags
 import com.toshi0907.oboetotte.data.VibrationPattern
@@ -1148,25 +1147,6 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
             taskTagDao.setName(tag.id, trimmed)
             logOperation("タグ名変更", "「${tag.name}」→「$trimmed」")
             // タイトル先頭のタグ名表示をウィジェットにも反映する。
-            refreshTaskWidget(appContext)
-        }
-    }
-
-    /** タグの色を変更する。[color]の形式は[TagColors]を参照(`null`は色なし)。 */
-    fun setTagColor(tag: TaskTag, color: String?) {
-        val normalized = TagColors.normalize(color)
-        viewModelScope.launch {
-            // [tag]はダイアログを開いた時点の値で古い場合があるため、変更の有無はDBの値で判定する。
-            val current = tagMutex.withLock {
-                val saved = taskTagDao.getAll().first().find { it.id == tag.id }
-                if (saved == null || saved.color == normalized) return@launch
-                taskTagDao.setColor(saved.id, normalized)
-                saved
-            }
-            logOperation(
-                "タグの色変更",
-                "「${current.name}」${TagColors.label(current.color)} → ${TagColors.label(normalized)}"
-            )
             refreshTaskWidget(appContext)
         }
     }
