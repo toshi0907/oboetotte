@@ -61,7 +61,11 @@ internal class CalendarEventStore(private val context: Context, installId: Strin
 
     fun update(eventId: Long, event: DesiredEvent) {
         val rows = resolver.update(
-            ContentUris.withAppendedId(Events.CONTENT_URI, eventId), contentValues(event), null, null
+            ContentUris.withAppendedId(Events.CONTENT_URI, eventId),
+            // DTENDとDURATIONは同時に指定できないため、DURATIONで保持されていた場合に備えて消す。
+            contentValues(event).apply { putNull(Events.DURATION) },
+            null,
+            null
         )
         if (rows == 0) throw IOException("予定を更新できませんでした")
     }

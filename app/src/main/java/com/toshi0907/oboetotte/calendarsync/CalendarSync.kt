@@ -89,27 +89,52 @@ object CalendarSync {
         val records = syncEventDao.getAll()
         val marked = store.findMarked()
         val markedIds = marked.map { it.eventId }.toSet()
-        val unmarked = records.filter { it.eventId !in markedIds }.mapNotNull { record ->
-            store.findUnmarked(record.eventId, record.taskId)?.takeIf { isSameAsWritten(it, record) }
-        }
-        val plan = planCalendarSync(desired, marked + unmarked, targetId)
+        val (confirmed, unconfirmed) = records.filter { it.eventId !in markedIds }
+            .mapNotNull { record -> store.findUnmarked(record.eventId, record.taskId)?.let { it to record } }
+            .partition { (event, record) -> isSameAsWritten(event, record) }
+        // 作成元を確認できない予定には手を付けず、対応表の記録も残す。同じタスクの予定を新たに作ると、
+        // 同期のたびに重複が増えうるため作らない(ユーザーがその予定を削除すれば、次の同期で作り直す)。
+        val unconfirmedTaskIds = unconfirmed.map { (_, record) -> record.taskId }.toSet()
+        val plan = planCalendarSync(desired, marked + confirmed.map { it.first }, targetId)
 
-        plan.deletes.forEach { store.delete(it.eventId) }
+        // 1件の失敗で残りの予定の同期まで止めないよう、個別に捕捉して続ける。
+        val failedTaskIds = mutableSetOf<Long>()
+        suspend fun attempt(taskId: Long, block: suspend () -> Unit) {
+            try {
+                block()
+            } catch (e: Exception) {
+                Log.e(TAG, "予定の書き込みに失敗しました: ${e.javaClass.simpleName}")
+                failedTaskIds += taskId
+            }
+        }
+
+        plan.deletes.forEach { attempt(it.taskId) { store.delete(it.eventId) } }
         val desiredIds = desired.map { it.taskId }.toSet()
-        records.filter { it.taskId !in desiredIds }.forEach { syncEventDao.delete(it.taskId) }
-        if (targetId == null) return CalendarSyncResult.SUCCESS
+        records.filter { it.taskId !in desiredIds && it.taskId !in unconfirmedTaskIds && it.taskId !in failedTaskIds }
+            .forEach { syncEventDao.delete(it.taskId) }
 
-        val recordsByTask = records.associateBy { it.taskId }
-        suspend fun remember(eventId: Long, event: DesiredEvent) {
-            val record = CalendarSyncEvent(event.taskId, eventId, targetId, event.title, event.dtStart, installId)
-            if (recordsByTask[event.taskId] != record) syncEventDao.upsert(record)
+        if (targetId != null) {
+            val recordsByTask = records.associateBy { it.taskId }
+            suspend fun remember(eventId: Long, event: DesiredEvent) {
+                val record = CalendarSyncEvent(event.taskId, eventId, targetId, event.title, event.dtStart, installId)
+                if (recordsByTask[event.taskId] != record) syncEventDao.upsert(record)
+            }
+            plan.unchanged.forEach { (current, event) -> remember(current.eventId, event) }
+            plan.updates.forEach { (current, event) ->
+                attempt(event.taskId) {
+                    store.update(current.eventId, event)
+                    remember(current.eventId, event)
+                }
+            }
+            // 古い予定の削除に失敗したタスクは、予定が重複しないよう作成も次回に回す。
+            plan.inserts.filter { it.taskId !in unconfirmedTaskIds && it.taskId !in failedTaskIds }.forEach { event ->
+                attempt(event.taskId) { remember(store.insert(targetId, event), event) }
+            }
         }
-        plan.unchanged.forEach { (current, event) -> remember(current.eventId, event) }
-        plan.updates.forEach { (current, event) ->
-            store.update(current.eventId, event)
-            remember(current.eventId, event)
+        return when {
+            failedTaskIds.isNotEmpty() -> CalendarSyncResult.FAILED
+            unconfirmed.isNotEmpty() -> CalendarSyncResult.UNCONFIRMED_EVENTS
+            else -> CalendarSyncResult.SUCCESS
         }
-        plan.inserts.forEach { event -> remember(store.insert(targetId, event), event) }
-        return CalendarSyncResult.SUCCESS
     }
 }

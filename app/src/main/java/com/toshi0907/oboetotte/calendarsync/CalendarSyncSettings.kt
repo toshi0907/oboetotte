@@ -5,8 +5,11 @@ import android.content.SharedPreferences
 import java.io.File
 import java.util.UUID
 
-/** 直近の同期の結果。 */
-enum class CalendarSyncResult { SUCCESS, PERMISSION_DENIED, CALENDAR_UNAVAILABLE, FAILED }
+/**
+ * 直近の同期の結果。[UNCONFIRMED_EVENTS]は、書き込んだ予定が残っているものの、目印が失われ内容も変わっていて
+ * このアプリの予定と確認できず、手を付けなかったものがあることを表す(それ以外の同期は完了している)。
+ */
+enum class CalendarSyncResult { SUCCESS, UNCONFIRMED_EVENTS, PERMISSION_DENIED, CALENDAR_UNAVAILABLE, FAILED }
 
 /** 書き込み先に選べるカレンダー。[ownerAccount]と[accountName]は、IDが別のカレンダーを指していないかの照合に使う。 */
 data class WritableCalendar(

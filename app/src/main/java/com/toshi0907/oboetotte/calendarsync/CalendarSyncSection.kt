@@ -117,6 +117,8 @@ fun CalendarSyncSection(
     }
     if (state.enabled || state.cleanupPending) {
         val error = when (state.lastResult) {
+            CalendarSyncResult.UNCONFIRMED_EVENTS ->
+                "このアプリのものと確認できない予定があります。カレンダーアプリで削除してから再試行してください"
             CalendarSyncResult.PERMISSION_DENIED -> "カレンダーの権限がありません"
             CalendarSyncResult.CALENDAR_UNAVAILABLE -> "書き込み先のカレンダーが見つからないか、書き込めません"
             CalendarSyncResult.FAILED -> "カレンダーの読み書きに失敗しました"
