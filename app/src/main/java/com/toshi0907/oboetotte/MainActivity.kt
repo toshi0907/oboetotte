@@ -138,6 +138,10 @@ import com.toshi0907.oboetotte.backup.BackupManager
 import com.toshi0907.oboetotte.backup.CloudBackupResult
 import com.toshi0907.oboetotte.backup.CloudBackupScheduler
 import com.toshi0907.oboetotte.backup.CloudBackupSettings
+import com.toshi0907.oboetotte.calendarsync.CalendarSyncScheduler
+import com.toshi0907.oboetotte.calendarsync.CalendarSyncSection
+import com.toshi0907.oboetotte.calendarsync.CalendarSyncState
+import com.toshi0907.oboetotte.calendarsync.WritableCalendar
 import com.toshi0907.oboetotte.cleanup.CompletedTaskCleanup
 import com.toshi0907.oboetotte.cleanup.CompletedTaskCleanupScheduler
 import com.toshi0907.oboetotte.cleanup.CompletedTaskCleanupSettings
@@ -376,6 +380,7 @@ class MainActivity : ComponentActivity() {
                     val updateLastCheckedAt by taskViewModel.updateLastCheckedAt.collectAsState()
                     val holidayData by taskViewModel.holidayData.collectAsState()
                     val holidayRefreshing by taskViewModel.holidayRefreshing.collectAsState()
+                    val calendarSyncState by taskViewModel.calendarSyncState.collectAsState()
                     val selectedListId by taskViewModel.selectedListId.collectAsState()
                     val tags by taskViewModel.tags.collectAsState()
                     val checklistTemplates by taskViewModel.checklistTemplates.collectAsState()
@@ -481,6 +486,11 @@ class MainActivity : ComponentActivity() {
                         // 繰り返しの祝日スキップ用の祝日データを週1回取得する定期実行を起動する
                         // (初回は登録直後に実行される)。既に動作中なら何もしない。
                         HolidaySyncScheduler.ensureScheduled(context)
+                    }
+                    LaunchedEffect(Unit) {
+                        // カレンダー同期が有効なら、起動のたびに1回同期し、1日1回の定期実行を起動する
+                        // (無効でも、作成済みの予定の削除が終わっていなければやり直す)。
+                        CalendarSyncScheduler.ensureScheduled(context)
                     }
                     LaunchedEffect(Unit) {
                         // 完了から設定日数を経過した完了済みタスクを起動のたびに削除し、アプリを
@@ -711,6 +721,12 @@ class MainActivity : ComponentActivity() {
                                     holidayData = holidayData,
                                     holidayRefreshing = holidayRefreshing,
                                     onRefreshHolidays = taskViewModel::refreshHolidays,
+                                    calendarSyncState = calendarSyncState,
+                                    loadWritableCalendars = taskViewModel::loadWritableCalendars,
+                                    onCalendarSyncConsent = taskViewModel::setCalendarSyncConsentShown,
+                                    onEnableCalendarSync = taskViewModel::enableCalendarSync,
+                                    onDisableCalendarSync = taskViewModel::disableCalendarSync,
+                                    onRetryCalendarSync = taskViewModel::retryCalendarSync,
                                     onOpenOperationLogs = { currentScreen = MainScreen.OperationLog },
                                     onBack = { currentScreen = MainScreen.Tasks },
                                     modifier = Modifier.padding(innerPadding)
@@ -2238,6 +2254,12 @@ fun SettingsScreen(
     holidayData: TaskViewModel.HolidayDataState? = null,
     holidayRefreshing: Boolean = false,
     onRefreshHolidays: () -> Unit = {},
+    calendarSyncState: CalendarSyncState = CalendarSyncState(),
+    loadWritableCalendars: suspend () -> List<WritableCalendar>? = { null },
+    onCalendarSyncConsent: () -> Unit = {},
+    onEnableCalendarSync: (WritableCalendar) -> Unit = {},
+    onDisableCalendarSync: () -> Unit = {},
+    onRetryCalendarSync: () -> Unit = {},
     onOpenOperationLogs: () -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier
@@ -2471,6 +2493,15 @@ fun SettingsScreen(
             TextButton(onClick = onRefreshHolidays, enabled = !holidayRefreshing) {
                 Text(if (holidayRefreshing) "取得中…" else "今すぐ更新")
             }
+
+            CalendarSyncSection(
+                state = calendarSyncState,
+                loadCalendars = loadWritableCalendars,
+                onConsent = onCalendarSyncConsent,
+                onEnable = onEnableCalendarSync,
+                onDisable = onDisableCalendarSync,
+                onRetry = onRetryCalendarSync
+            )
 
             Text(
                 text = "添付ファイル",

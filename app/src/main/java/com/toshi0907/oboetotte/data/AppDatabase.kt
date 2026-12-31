@@ -6,6 +6,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.toshi0907.oboetotte.calendarsync.CalendarSyncObserver
 
 @Database(
     entities = [
@@ -19,9 +20,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         VibrationPattern::class,
         OperationLog::class,
         TaskTag::class,
-        ChecklistTemplate::class
+        ChecklistTemplate::class,
+        CalendarSyncEvent::class
     ],
-    version = 35,
+    version = 36,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -36,6 +38,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun operationLogDao(): OperationLogDao
     abstract fun taskTagDao(): TaskTagDao
     abstract fun checklistTemplateDao(): ChecklistTemplateDao
+    abstract fun calendarSyncEventDao(): CalendarSyncEventDao
 
     companion object {
         @Volatile
@@ -349,6 +352,21 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        // カレンダー同期で書き込んだ予定とタスクの対応表。
+        private val MIGRATION_35_36 = object : Migration(35, 36) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS calendar_sync_events (" +
+                        "taskId INTEGER NOT NULL PRIMARY KEY, " +
+                        "eventId INTEGER NOT NULL, " +
+                        "calendarId INTEGER NOT NULL, " +
+                        "title TEXT NOT NULL, " +
+                        "dtStart INTEGER NOT NULL, " +
+                        "installId TEXT NOT NULL)"
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -385,10 +403,14 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_31_32,
                         MIGRATION_32_33,
                         MIGRATION_33_34,
-                        MIGRATION_34_35
+                        MIGRATION_34_35,
+                        MIGRATION_35_36
                     )
                     .fallbackToDestructiveMigration()
-                    .build().also { instance = it }
+                    .build().also {
+                        it.invalidationTracker.addObserver(CalendarSyncObserver(context.applicationContext))
+                        instance = it
+                    }
             }
         }
     }

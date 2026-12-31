@@ -17,6 +17,11 @@ import com.toshi0907.oboetotte.backup.CloudBackupResult
 import com.toshi0907.oboetotte.backup.CloudBackupRunner
 import com.toshi0907.oboetotte.backup.CloudBackupScheduler
 import com.toshi0907.oboetotte.backup.CloudBackupSettings
+import com.toshi0907.oboetotte.calendarsync.CalendarEventStore
+import com.toshi0907.oboetotte.calendarsync.CalendarSyncScheduler
+import com.toshi0907.oboetotte.calendarsync.CalendarSyncSettings
+import com.toshi0907.oboetotte.calendarsync.CalendarSyncState
+import com.toshi0907.oboetotte.calendarsync.WritableCalendar
 import com.toshi0907.oboetotte.cleanup.CompletedTaskCleanup
 import com.toshi0907.oboetotte.cleanup.CompletedTaskCleanupSettings
 import com.toshi0907.oboetotte.review.NoDueReviewScheduler
@@ -67,6 +72,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.time.DayOfWeek
 import java.time.Instant
@@ -515,6 +521,56 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    private val _calendarSyncState = MutableStateFlow(CalendarSyncSettings.getState(application))
+    /** カレンダー同期の設定・直近の結果。設定画面の「カレンダー同期」に表示する。 */
+    val calendarSyncState: StateFlow<CalendarSyncState> = _calendarSyncState
+
+    // CalendarSyncWorkerによる結果の記録も反映するため、updateCheckPrefsListenerと同じ考え方で購読する。
+    private val calendarSyncPrefsListener =
+        SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+            _calendarSyncState.value = CalendarSyncSettings.getState(appContext)
+        }
+
+    /** 書き込み先に選べるカレンダーの一覧。読み込めなければnull。 */
+    suspend fun loadWritableCalendars(): List<WritableCalendar>? = withContext(Dispatchers.IO) {
+        try {
+            CalendarEventStore.writableCalendars(appContext)
+        } catch (e: Exception) {
+            Log.e("TaskViewModel", "カレンダーの一覧を読み込めませんでした", e)
+            null
+        }
+    }
+
+    fun setCalendarSyncConsentShown() {
+        CalendarSyncSettings.setConsentShown(appContext)
+    }
+
+    /** [calendar]を書き込み先にしてカレンダー同期を有効にする(有効化中なら書き込み先の変更)。 */
+    fun enableCalendarSync(calendar: WritableCalendar) {
+        val wasEnabled = CalendarSyncSettings.isEnabled(appContext)
+        try {
+            CalendarSyncSettings.enable(appContext, calendar)
+        } catch (e: IOException) {
+            Log.e("TaskViewModel", "カレンダー同期の設定を保存できませんでした", e)
+            Toast.makeText(appContext, "設定を保存できませんでした", Toast.LENGTH_SHORT).show()
+            return
+        }
+        logOperation("設定変更", if (wasEnabled) "カレンダー同期の書き込み先を変更" else "カレンダー同期: 有効")
+        CalendarSyncScheduler.ensureScheduled(appContext)
+    }
+
+    /** カレンダー同期を無効にする。作成済みの予定は、この直後に予約する同期で削除する。 */
+    fun disableCalendarSync() {
+        CalendarSyncSettings.disable(appContext)
+        logOperation("設定変更", "カレンダー同期: 無効")
+        CalendarSyncScheduler.ensureScheduled(appContext)
+    }
+
+    /** カレンダー同期(無効化後の予定の削除を含む)をやり直す。 */
+    fun retryCalendarSync() {
+        CalendarSyncScheduler.ensureScheduled(appContext)
+    }
+
     /** 設定画面の「今すぐ更新」。祝日データをAPIから取得し直す。 */
     fun refreshHolidays() {
         if (_holidayRefreshing.value) return
@@ -548,12 +604,14 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
         CloudBackupSettings.addLastResultChangeListener(appContext, cloudBackupPrefsListener)
         AppUpdateCheckSettings.addLastCheckedAtChangeListener(appContext, updateCheckPrefsListener)
         HolidayCalendar.addChangeListener(appContext, holidayPrefsListener)
+        CalendarSyncSettings.addChangeListener(appContext, calendarSyncPrefsListener)
     }
 
     override fun onCleared() {
         CloudBackupSettings.removeLastResultChangeListener(appContext, cloudBackupPrefsListener)
         AppUpdateCheckSettings.removeLastCheckedAtChangeListener(appContext, updateCheckPrefsListener)
         HolidayCalendar.removeChangeListener(appContext, holidayPrefsListener)
+        CalendarSyncSettings.removeChangeListener(appContext, calendarSyncPrefsListener)
     }
 
     /** タスク[id]をDBから直接読み直す(通知・ウィジェットからタスク詳細を開く際、削除済みかの判定に使う)。 */
