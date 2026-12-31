@@ -5,7 +5,6 @@ import android.net.Uri
 import com.toshi0907.oboetotte.Checklist
 import com.toshi0907.oboetotte.RepeatRule
 import com.toshi0907.oboetotte.data.AppDatabase
-import com.toshi0907.oboetotte.data.TagColors
 import com.toshi0907.oboetotte.data.TaskTags
 import com.toshi0907.oboetotte.oplog.OperationLogSource
 import java.io.IOException
@@ -67,15 +66,7 @@ object AnonymizedBackup {
             put("version", BackupManager.FORMAT_VERSION)
             put(KEY_ANONYMIZED, true)
             put("exportedAt", System.currentTimeMillis())
-            put(
-                "tags",
-                JSONArray(
-                    tags.map {
-                        JSONObject().put("id", it.id).put("name", textInfo(it.name))
-                            .put("color", TagColors.normalize(it.color) ?: JSONObject.NULL)
-                    }
-                )
-            )
+            put("tags", JSONArray(tags.map { JSONObject().put("id", it.id).put("name", textInfo(it.name)) }))
             put(
                 "tasks",
                 JSONArray(

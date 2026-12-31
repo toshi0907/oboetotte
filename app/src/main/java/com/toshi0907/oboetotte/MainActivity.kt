@@ -157,6 +157,7 @@ import com.toshi0907.oboetotte.data.TaskTags
 import com.toshi0907.oboetotte.data.VibrationPattern
 import com.toshi0907.oboetotte.data.OperationLog
 import com.toshi0907.oboetotte.data.attachmentGroupId
+import com.toshi0907.oboetotte.data.titleWithTags
 import com.toshi0907.oboetotte.notification.LocationReminderManager
 import com.toshi0907.oboetotte.notification.LocationTrackingSettings
 import com.toshi0907.oboetotte.notification.PersistentReminder
@@ -602,7 +603,6 @@ class MainActivity : ComponentActivity() {
                                     tags = tags,
                                     onAddTag = taskViewModel::addTag,
                                     onRenameTag = taskViewModel::renameTag,
-                                    onSetTagColor = taskViewModel::setTagColor,
                                     onDeleteTag = taskViewModel::deleteTag,
                                     savedLocations = savedLocations,
                                     onAddSavedLocation = taskViewModel::addSavedLocation,
@@ -1669,8 +1669,8 @@ fun TaskTreeRow(
             }
             Column {
                 Text(
-                    // タイトルの先頭に付与されたタグ名を表示する(例: `[太郎] 買い物`。タグ名にはタグの色を付ける)。
-                    text = taskTitleText(task),
+                    // タイトルの先頭に付与されたタグ名を表示する(例: `[太郎] 買い物`)。
+                    text = task.titleWithTags(LocalTaskTags.current),
                     textDecoration = if (task.isDone) TextDecoration.LineThrough else null,
                     color = if (task.isDone) {
                         MaterialTheme.colorScheme.onSurfaceVariant
@@ -2114,7 +2114,6 @@ fun SettingsScreen(
     tags: List<TaskTag> = emptyList(),
     onAddTag: (String) -> Unit = {},
     onRenameTag: (TaskTag, String) -> Unit = { _, _ -> },
-    onSetTagColor: (TaskTag, String?) -> Unit = { _, _ -> },
     onDeleteTag: (TaskTag) -> Unit = {},
     savedLocations: List<SavedLocation>,
     onAddSavedLocation: (String, Double, Double, Int) -> Unit,
@@ -2740,7 +2739,6 @@ fun SettingsScreen(
             tags = tags,
             onAddTag = onAddTag,
             onRenameTag = onRenameTag,
-            onSetTagColor = onSetTagColor,
             onDeleteTag = onDeleteTag,
             onDismiss = { showManageTags = false }
         )
@@ -3091,18 +3089,15 @@ fun NotificationLogDialog(
     )
 }
 
-/** 設定画面の「タグを編集」。各行の丸のタップで色を変更できる([TagColorDialog])。タグを削除すると、各タスクからもそのタグが外れる。 */
+/** 設定画面の「タグを編集」。タグを削除すると、各タスクからもそのタグが外れる。 */
 @Composable
 fun ManageTagsDialog(
     tags: List<TaskTag>,
     onAddTag: (String) -> Unit,
     onRenameTag: (TaskTag, String) -> Unit,
-    onSetTagColor: (TaskTag, String?) -> Unit,
     onDeleteTag: (TaskTag) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var coloringTag by remember { mutableStateOf<TaskTag?>(null) }
-
     ManageNamedItemsDialog(
         title = "タグを編集",
         newNameLabel = "新しいタグ名",
@@ -3112,16 +3107,8 @@ fun ManageTagsDialog(
         onAdd = onAddTag,
         onRename = onRenameTag,
         onDelete = onDeleteTag,
-        onDismiss = onDismiss,
-        itemAction = { tag -> TagColorButton(tag = tag, onClick = { coloringTag = tag }) }
+        onDismiss = onDismiss
     )
-    coloringTag?.let { tag ->
-        TagColorDialog(
-            tag = tag,
-            onSave = { color -> onSetTagColor(tag, color) },
-            onDismiss = { coloringTag = null }
-        )
-    }
 }
 
 /**
@@ -3462,7 +3449,6 @@ private fun SaveChecklistTemplateDialog(
 
 /**
  * 名前を持つ項目(タグ)の追加・名前変更(名前のタップで編集)・削除を行う共通ダイアログ。
- * [itemAction]には、名前と「削除」の間に置く項目固有の操作(タグの色等)を渡す。
  */
 @Composable
 private fun <T> ManageNamedItemsDialog(
@@ -3474,8 +3460,7 @@ private fun <T> ManageNamedItemsDialog(
     onAdd: (String) -> Unit,
     onRename: (T, String) -> Unit,
     onDelete: (T) -> Unit,
-    onDismiss: () -> Unit,
-    itemAction: @Composable (T) -> Unit = {}
+    onDismiss: () -> Unit
 ) {
     var newName by remember { mutableStateOf("") }
     var renamingId by remember { mutableStateOf<Long?>(null) }
@@ -3519,7 +3504,6 @@ private fun <T> ManageNamedItemsDialog(
                                         renameText = nameOf(item)
                                     }
                             )
-                            itemAction(item)
                             TextButton(onClick = { onDelete(item) }) {
                                 Text("削除")
                             }
