@@ -64,7 +64,9 @@ class CalendarSyncPlanTest {
             existing(title = "変更"),
             existing(dtStart = dayStart + ALL_DAY_MILLIS),
             existing(dtEnd = dayStart + 2 * ALL_DAY_MILLIS),
-            existing(isAllDay = false)
+            existing(isAllDay = false),
+            existing().copy(isFree = false),
+            existing().copy(hasReminder = true)
         ).forEach {
             assertEquals(listOf(it to desired), planCalendarSync(listOf(desired), listOf(it), 5).updates)
         }
@@ -106,6 +108,7 @@ class CalendarSyncPlanTest {
     fun unmarkedEventIsOwnedOnlyWhenContentIsAsWritten() {
         val record = CalendarSyncEvent(1, 100, 5, "15:00 買い物", dayStart, "id")
         assertTrue(isSameAsWritten(existing(), record))
+        assertTrue(isSameAsWritten(existing().copy(isFree = false, hasReminder = true), record))
         assertFalse(isSameAsWritten(existing(title = "会議"), record))
         assertFalse(isSameAsWritten(existing(calendarId = 6), record))
         assertFalse(isSameAsWritten(existing(isRecurring = true), record))

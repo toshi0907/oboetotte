@@ -7,6 +7,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.Operation
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -23,11 +24,11 @@ object CalendarSyncScheduler {
      * 同期を1回予約する。予約済み・実行中の同期は置き換える([CalendarSync.sync]は途中で中断されず、
      * 新しい同期はその完了を待ってから始まるため、実行中に起きた変更も取りこぼさない)。
      */
-    fun requestSync(context: Context, delaySeconds: Long = 0) {
+    fun requestSync(context: Context, delaySeconds: Long = 0): Operation {
         val request = OneTimeWorkRequestBuilder<CalendarSyncWorker>()
             .setInitialDelay(delaySeconds, TimeUnit.SECONDS)
             .build()
-        WorkManager.getInstance(context).enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.REPLACE, request)
+        return WorkManager.getInstance(context).enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.REPLACE, request)
     }
 
     /**
@@ -48,10 +49,9 @@ object CalendarSyncScheduler {
         if (enabled || CalendarSyncSettings.isCleanupPending(context)) requestSync(context)
     }
 
-    /** タスク・タグの変更に伴う同期の予約。同期が無効なら何もしない。 */
-    fun onTasksChanged(context: Context) {
-        if (CalendarSyncSettings.isEnabled(context)) requestSync(context, CHANGE_DELAY_SECONDS)
-    }
+    /** タスク・タグ・端末の時刻の変更に伴う同期の予約。同期が無効なら何もせずnullを返す。 */
+    fun requestSyncIfEnabled(context: Context): Operation? =
+        if (CalendarSyncSettings.isEnabled(context)) requestSync(context, CHANGE_DELAY_SECONDS) else null
 }
 
 /**
@@ -61,7 +61,7 @@ object CalendarSyncScheduler {
 class CalendarSyncObserver(private val context: Context) : InvalidationTracker.Observer("tasks", "task_tags") {
     override fun onInvalidated(tables: Set<String>) {
         try {
-            CalendarSyncScheduler.onTasksChanged(context)
+            CalendarSyncScheduler.requestSyncIfEnabled(context)
         } catch (e: Exception) {
             // 予約に失敗しても、タスクの操作自体には影響させない(1日1回の定期実行で補う)。
             Log.e("CalendarSync", "カレンダー同期の予約に失敗しました", e)

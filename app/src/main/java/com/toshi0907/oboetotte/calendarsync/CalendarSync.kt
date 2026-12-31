@@ -128,7 +128,16 @@ object CalendarSync {
             }
             // 古い予定の削除に失敗したタスクは、予定が重複しないよう作成も次回に回す。
             plan.inserts.filter { it.taskId !in unconfirmedTaskIds && it.taskId !in failedTaskIds }.forEach { event ->
-                attempt(event.taskId) { remember(store.insert(targetId, event), event) }
+                attempt(event.taskId) {
+                    val eventId = store.insert(targetId, event)
+                    try {
+                        remember(eventId, event)
+                    } catch (e: Exception) {
+                        // 対応表に無い予定は、目印が失われると見つけられず重複するため、作成を取り消す。
+                        store.delete(eventId)
+                        throw e
+                    }
+                }
             }
         }
         return when {

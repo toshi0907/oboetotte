@@ -115,6 +115,20 @@ fun CalendarSyncSection(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
+    if (!state.enabled && state.cleanupPending && state.lastResult == null) {
+        Text(
+            text = "作成した予定を削除しています…(完了するまでアプリを削除しないでください)",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+    if (!state.enabled && !state.cleanupPending && state.lastResult == CalendarSyncResult.SUCCESS) {
+        Text(
+            text = "作成した予定をすべて削除しました",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
     if (state.enabled || state.cleanupPending) {
         val error = when (state.lastResult) {
             CalendarSyncResult.UNCONFIRMED_EVENTS ->
@@ -153,7 +167,7 @@ fun CalendarSyncSection(
                 Text(
                     "期限のあるタスクの名前・タグ名・期限を、選んだカレンダーに予定として書き込みます。" +
                         "Googleカレンダー等の場合はクラウドに送信され、カレンダーを共有している相手にも見えます。\n\n" +
-                        "アプリを削除する前や機種変更の前には、この同期をオフにしてください" +
+                        "アプリを削除する前や機種変更の前には、この同期をオフにして、予定の削除が完了したことを確認してください" +
                         "(オンのままだと、作成した予定がカレンダーに残ります)。"
                 )
             },

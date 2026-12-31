@@ -6,6 +6,7 @@ import android.content.Context
 import android.database.Cursor
 import android.provider.CalendarContract.Calendars
 import android.provider.CalendarContract.Events
+import android.provider.CalendarContract.Reminders
 import java.io.IOException
 
 /**
@@ -52,14 +53,13 @@ internal class CalendarEventStore(private val context: Context, installId: Strin
     fun insert(calendarId: Long, event: DesiredEvent): Long {
         val values = contentValues(event).apply {
             put(Events.CALENDAR_ID, calendarId)
-            // リマインダーはアプリの通知と重複するため付けない。
-            put(Events.HAS_ALARM, 0)
         }
         val uri = resolver.insert(Events.CONTENT_URI, values) ?: throw IOException("予定を作成できませんでした")
         return ContentUris.parseId(uri)
     }
 
     fun update(eventId: Long, event: DesiredEvent) {
+        resolver.delete(Reminders.CONTENT_URI, "${Reminders.EVENT_ID} = ?", arrayOf(eventId.toString()))
         val rows = resolver.update(
             ContentUris.withAppendedId(Events.CONTENT_URI, eventId),
             // DTENDとDURATIONは同時に指定できないため、DURATIONで保持されていた場合に備えて消す。
@@ -83,6 +83,8 @@ internal class CalendarEventStore(private val context: Context, installId: Strin
         put(Events.DTEND, event.dtStart + ALL_DAY_MILLIS)
         put(Events.EVENT_TIMEZONE, "UTC")
         put(Events.AVAILABILITY, Events.AVAILABILITY_FREE)
+        // リマインダーはアプリの通知と重複するため付けない。
+        put(Events.HAS_ALARM, 0)
         put(Events.CUSTOM_APP_PACKAGE, context.packageName)
         put(Events.CUSTOM_APP_URI, markerPrefix + event.taskId)
     }
@@ -96,7 +98,9 @@ internal class CalendarEventStore(private val context: Context, installId: Strin
         dtEnd = if (isNull(COL_DTEND)) null else getLong(COL_DTEND),
         isAllDay = getInt(COL_ALL_DAY) == 1,
         isRecurring = !getString(COL_RRULE).isNullOrEmpty() || !getString(COL_RDATE).isNullOrEmpty() ||
-            !isNull(COL_ORIGINAL_ID)
+            !isNull(COL_ORIGINAL_ID),
+        isFree = !isNull(COL_AVAILABILITY) && getInt(COL_AVAILABILITY) == Events.AVAILABILITY_FREE,
+        hasReminder = getInt(COL_HAS_ALARM) == 1
     )
 
     companion object {
@@ -110,7 +114,9 @@ internal class CalendarEventStore(private val context: Context, installId: Strin
             Events.RRULE,
             Events.RDATE,
             Events.ORIGINAL_ID,
-            Events.CUSTOM_APP_URI
+            Events.CUSTOM_APP_URI,
+            Events.AVAILABILITY,
+            Events.HAS_ALARM
         )
         private const val COL_ID = 0
         private const val COL_CALENDAR_ID = 1
@@ -122,6 +128,8 @@ internal class CalendarEventStore(private val context: Context, installId: Strin
         private const val COL_RDATE = 7
         private const val COL_ORIGINAL_ID = 8
         private const val COL_APP_URI = 9
+        private const val COL_AVAILABILITY = 10
+        private const val COL_HAS_ALARM = 11
 
         /** 予定を書き込めるカレンダーの一覧。 */
         fun writableCalendars(context: Context): List<WritableCalendar> {

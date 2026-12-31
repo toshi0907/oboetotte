@@ -24,12 +24,22 @@ internal data class ExistingEvent(
     val dtEnd: Long?,
     val isAllDay: Boolean,
     /** カレンダー側の編集で繰り返しの予定(またはその一部)に変えられているか。 */
-    val isRecurring: Boolean
+    val isRecurring: Boolean,
+    /** 「空き時間」扱いか。 */
+    val isFree: Boolean = true,
+    /** リマインダーが付いているか。 */
+    val hasReminder: Boolean = false
 ) {
     // DTENDの代わりに長さで持つ同期アダプターがあっても毎回更新し続けないよう、DTENDが無い場合は一致とみなす。
     fun matches(desired: DesiredEvent): Boolean =
         title == desired.title && dtStart == desired.dtStart && isAllDay &&
             (dtEnd == null || dtEnd == desired.dtStart + ALL_DAY_MILLIS)
+
+    /**
+     * 書き直す必要が無いか。空き時間・リマインダーはカレンダー側の都合でも変わりうるため、作成元の確認
+     * ([isSameAsWritten])に使う[matches]には含めず、ここでのみ確かめる。
+     */
+    fun isUpToDate(desired: DesiredEvent): Boolean = matches(desired) && isFree && !hasReminder
 }
 
 /** カレンダーを「あるべき状態」にするための操作。 */
@@ -75,10 +85,10 @@ internal fun planCalendarSync(
         val current = existingByTask[event.taskId].orEmpty()
             .filter { it.calendarId == targetCalendarId && !it.isRecurring }
             .sortedBy { it.eventId }
-            .let { candidates -> candidates.firstOrNull { it.matches(event) } ?: candidates.firstOrNull() }
+            .let { candidates -> candidates.firstOrNull { it.isUpToDate(event) } ?: candidates.firstOrNull() }
         when {
             current == null -> inserts += event
-            current.matches(event) -> unchanged += current to event
+            current.isUpToDate(event) -> unchanged += current to event
             else -> updates += current to event
         }
         if (current != null) keptIds += current.eventId
