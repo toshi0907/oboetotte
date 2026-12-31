@@ -21,7 +21,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         TaskTag::class,
         ChecklistTemplate::class
     ],
-    version = 34,
+    version = 35,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -342,6 +342,13 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        // タグの色(Issue #180)。既存のタグは色なしのままにする。
+        private val MIGRATION_34_35 = object : Migration(34, 35) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE task_tags ADD COLUMN color TEXT")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -377,7 +384,8 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_30_31,
                         MIGRATION_31_32,
                         MIGRATION_32_33,
-                        MIGRATION_33_34
+                        MIGRATION_33_34,
+                        MIGRATION_34_35
                     )
                     .fallbackToDestructiveMigration()
                     .build().also { instance = it }

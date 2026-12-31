@@ -20,6 +20,7 @@ import com.toshi0907.oboetotte.data.SavedLocation
 import com.toshi0907.oboetotte.data.Task
 import com.toshi0907.oboetotte.data.TaskAttachment
 import com.toshi0907.oboetotte.data.TaskList
+import com.toshi0907.oboetotte.data.TagColors
 import com.toshi0907.oboetotte.data.TaskTag
 import com.toshi0907.oboetotte.data.TaskTags
 import com.toshi0907.oboetotte.data.VibrationPattern
@@ -104,6 +105,7 @@ object BackupManager {
                         JSONObject().apply {
                             put("id", tag.id)
                             put("name", tag.name)
+                            put("color", tag.color ?: JSONObject.NULL)
                         }
                     }
                 )
@@ -355,7 +357,12 @@ object BackupManager {
         } else {
             (0 until tagsJson.length()).map { i ->
                 val obj = tagsJson.getJSONObject(i)
-                TaskTag(id = obj.getLong("id"), name = obj.getString("name"))
+                TaskTag(
+                    id = obj.getLong("id"),
+                    name = obj.getString("name"),
+                    // 旧形式には無い。解釈できない値(不正・改ざんされたファイル)は色なしとして取り込む。
+                    color = if (obj.isNull("color")) null else TagColors.normalize(obj.optString("color"))
+                )
             }
         }
         val tagIdSet = tags.map { it.id }.toSet()
