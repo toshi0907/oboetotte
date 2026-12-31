@@ -1152,10 +1152,18 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
     /** タグの色を変更する。[color]の形式は[TagColors]を参照(`null`は色なし)。 */
     fun setTagColor(tag: TaskTag, color: String?) {
         val normalized = TagColors.normalize(color)
-        if (normalized == tag.color) return
         viewModelScope.launch {
-            taskTagDao.setColor(tag.id, normalized)
-            logOperation("タグの色変更", "「${tag.name}」${TagColors.label(tag.color)} → ${TagColors.label(normalized)}")
+            // [tag]はダイアログを開いた時点の値で古い場合があるため、変更の有無はDBの値で判定する。
+            val current = tagMutex.withLock {
+                val saved = taskTagDao.getAll().first().find { it.id == tag.id }
+                if (saved == null || saved.color == normalized) return@launch
+                taskTagDao.setColor(saved.id, normalized)
+                saved
+            }
+            logOperation(
+                "タグの色変更",
+                "「${current.name}」${TagColors.label(current.color)} → ${TagColors.label(normalized)}"
+            )
             refreshTaskWidget(appContext)
         }
     }
